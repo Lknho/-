@@ -9324,45 +9324,82 @@ class BankTab(ScrollableTab):
         canvas.configure(yscrollcommand=sb_y.set, xscrollcommand=sb_x.set)
         # 保存canvas引用
         viewer._canvas = canvas
-        # 初始适应窗口
-        viewer.after(100, lambda: self._tx_viewer_fit(viewer))
+        viewer._is_destroyed = False
+        # 窗口销毁时标记
+        def _on_destroy():
+            viewer._is_destroyed = True
+        viewer.bind('<Destroy>', lambda e: _on_destroy())
+        # 初始适应窗口（添加错误处理，避免窗口销毁后回调报错）
+        def _safe_fit():
+            try:
+                if not viewer._is_destroyed and viewer.winfo_exists():
+                    self._tx_viewer_fit(viewer)
+            except Exception:
+                pass
+        viewer.after(100, _safe_fit)
         self.app.set_status(f"已打开附件: {image_path}")
 
     def _tx_viewer_fit(self, viewer):
         """适应窗口显示图片"""
-        canvas = viewer._canvas
-        pil_img = viewer._original_img
-        canvas.update_idletasks()
-        cw = max(100, canvas.winfo_width())
-        ch = max(100, canvas.winfo_height())
-        img_w, img_h = pil_img.size
-        scale = min(cw / img_w, ch / img_h, 1.0)
-        viewer._zoom_scale = scale
-        self._tx_viewer_redraw(viewer)
+        try:
+            if not viewer.winfo_exists():
+                return
+            canvas = viewer._canvas
+            pil_img = viewer._original_img
+            canvas.update_idletasks()
+            cw = max(100, canvas.winfo_width())
+            ch = max(100, canvas.winfo_height())
+            img_w, img_h = pil_img.size
+            scale = min(cw / img_w, ch / img_h, 1.0)
+            viewer._zoom_scale = scale
+            self._tx_viewer_redraw(viewer)
+        except Exception as e:
+            # 窗口可能已销毁，忽略错误
+            pass
 
     def _tx_viewer_zoom(self, viewer, factor):
         """缩放图片"""
-        viewer._zoom_scale = max(0.1, min(10.0, viewer._zoom_scale * factor))
-        self._tx_viewer_redraw(viewer)
+        try:
+            if not viewer.winfo_exists():
+                return
+            viewer._zoom_scale = max(0.1, min(10.0, viewer._zoom_scale * factor))
+            self._tx_viewer_redraw(viewer)
+        except Exception:
+            pass
 
     def _tx_viewer_redraw(self, viewer):
         """重绘图片"""
-        canvas = viewer._canvas
-        pil_img = viewer._original_img
-        scale = viewer._zoom_scale
-        img_w, img_h = pil_img.size
-        new_w = max(1, int(img_w * scale))
-        new_h = max(1, int(img_h * scale))
-        display_img = pil_img.resize((new_w, new_h), Image.LANCZOS)
-        photo = ImageTk.PhotoImage(display_img)
-        viewer._current_photo = photo  # 保存引用防止被回收
-        canvas.delete('all')
-        canvas.create_image(0, 0, image=photo, anchor='nw')
-        canvas.configure(scrollregion=(0, 0, new_w, new_h))
+        try:
+            if not viewer.winfo_exists():
+                return
+            canvas = viewer._canvas
+            pil_img = viewer._original_img
+            scale = viewer._zoom_scale
+            img_w, img_h = pil_img.size
+            new_w = max(1, int(img_w * scale))
+            new_h = max(1, int(img_h * scale))
+            display_img = pil_img.resize((new_w, new_h), Image.LANCZOS)
+            photo = ImageTk.PhotoImage(display_img)
+            viewer._current_photo = photo  # 保存引用防止被回收
+            canvas.delete('all')
+            canvas.create_image(0, 0, image=photo, anchor='nw')
+            canvas.configure(scrollregion=(0, 0, new_w, new_h))
+        except Exception as e:
+            # 窗口可能已销毁，忽略错误
+            pass
 
     def add_or_update_tx(self):
+        # 如果没有在账户列表中选择账户，尝试从筛选栏获取
         if not self.selected_account_id:
-            messagebox.showwarning("提示", "请先选择一个银行账户")
+            filter_account = self.tx_filter_account.get()
+            if filter_account and filter_account != '全部账户':
+                conn = get_db()
+                acc_row = conn.execute("SELECT id FROM bank_accounts WHERE name=?", (filter_account,)).fetchone()
+                conn.close()
+                if acc_row:
+                    self.selected_account_id = acc_row['id']
+        if not self.selected_account_id:
+            messagebox.showwarning("提示", "请先选择一个银行账户（在账户列表中点击选择，或在筛选栏中选择账户）")
             return
         direction = self.tx_dir_var.get()
         amount = self.tx_amount_var.get().strip()
