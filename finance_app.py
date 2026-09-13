@@ -4879,9 +4879,11 @@ class InvoiceTab(ScrollableTab):
             self._reset_ocr_fields()
 
     def merge_two_pages(self):
-        """合并两页图片或PDF为一张长图，作为发票附件"""
+        """合并两页图片或PDF为一张长图，作为发票附件。
+        如果选择的是PDF，自动提取PDF的前两页合并；
+        如果选择的是图片，再让用户选择第二张图片。"""
         # 选择第一个文件
-        path1 = filedialog.askopenfilename(title="选择第一页（图片或PDF）",
+        path1 = filedialog.askopenfilename(title="选择文件（PDF自动取前两页，图片需再选第二张）",
                                             filetypes=[("发票文件", "*.jpg *.jpeg *.png *.bmp *.gif *.webp *.pdf"),
                                                        ("图片文件", "*.jpg *.jpeg *.png *.bmp *.gif *.webp"),
                                                        ("PDF文件", "*.pdf"),
@@ -4889,28 +4891,51 @@ class InvoiceTab(ScrollableTab):
         if not path1:
             return
         
-        # 选择第二个文件
-        path2 = filedialog.askopenfilename(title="选择第二页（图片或PDF）",
-                                            filetypes=[("发票文件", "*.jpg *.jpeg *.png *.bmp *.gif *.webp *.pdf"),
-                                                       ("图片文件", "*.jpg *.jpeg *.png *.bmp *.gif *.webp"),
-                                                       ("PDF文件", "*.pdf"),
-                                                       ("所有文件", "*.*")])
-        if not path2:
-            return
-        
         try:
-            # 转换第一个文件为图片
-            img1 = self._load_file_as_image(path1)
-            if img1 is None:
-                messagebox.showerror("错误", f"无法加载第一页: {os.path.basename(path1)}")
-                return
-            
-            # 转换第二个文件为图片
-            img2 = self._load_file_as_image(path2)
-            if img2 is None:
-                messagebox.showerror("错误", f"无法加载第二页: {os.path.basename(path2)}")
-                img1.close()
-                return
+            # 判断是否为PDF
+            if path1.lower().endswith('.pdf'):
+                # PDF文件：自动提取前两页
+                page_count = get_pdf_page_count(path1)
+                if page_count < 2:
+                    messagebox.showwarning("提示", f"该PDF只有 {page_count} 页，无法合并两页。\n请使用「选择图片/PDF」按钮直接导入。")
+                    return
+                
+                # 提取第一页
+                img1 = pdf_to_image(path1, page_num=0, dpi=150)
+                if img1 is None:
+                    messagebox.showerror("错误", "无法提取PDF第一页")
+                    return
+                
+                # 提取第二页
+                img2 = pdf_to_image(path1, page_num=1, dpi=150)
+                if img2 is None:
+                    messagebox.showerror("错误", "无法提取PDF第二页")
+                    img1.close()
+                    return
+                
+                source_desc = f"PDF文件: {os.path.basename(path1)}\n第1页 + 第2页"
+            else:
+                # 图片文件：需要再选择第二张图片
+                path2 = filedialog.askopenfilename(title="选择第二页图片",
+                                                    filetypes=[("图片文件", "*.jpg *.jpeg *.png *.bmp *.gif *.webp"),
+                                                               ("所有文件", "*.*")])
+                if not path2:
+                    return
+                
+                # 加载第一张图片
+                img1 = self._load_file_as_image(path1)
+                if img1 is None:
+                    messagebox.showerror("错误", f"无法加载第一页: {os.path.basename(path1)}")
+                    return
+                
+                # 加载第二张图片
+                img2 = self._load_file_as_image(path2)
+                if img2 is None:
+                    messagebox.showerror("错误", f"无法加载第二页: {os.path.basename(path2)}")
+                    img1.close()
+                    return
+                
+                source_desc = f"第一页: {os.path.basename(path1)}\n第二页: {os.path.basename(path2)}"
             
             # 确保都是RGB模式
             if img1.mode != 'RGB':
@@ -4942,7 +4967,7 @@ class InvoiceTab(ScrollableTab):
             x1 = (max_width - img1.size[0]) // 2
             merged.paste(img1, (x1, 0))
             
-            # 第二页居中放置在底部
+            # 第二页居中放置在底部（接第一张下边）
             x2 = (max_width - img2.size[0]) // 2
             merged.paste(img2, (x2, img1.size[1]))
             
@@ -4967,7 +4992,7 @@ class InvoiceTab(ScrollableTab):
             self._reset_ocr_fields()
             
             self.app.set_status("已合并两页为一张图片，点击「识别发票号」开始识别")
-            messagebox.showinfo("合并成功", f"已成功合并两页为一张图片！\n\n第一页: {os.path.basename(path1)}\n第二页: {os.path.basename(path2)}\n\n请点击「识别发票号」开始识别")
+            messagebox.showinfo("合并成功", f"已成功合并两页为一张图片！\n\n{source_desc}\n\n请点击「识别发票号」开始识别")
             
         except Exception as e:
             messagebox.showerror("错误", f"合并失败: {e}")
