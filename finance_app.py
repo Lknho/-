@@ -166,8 +166,15 @@ def init_db():
         source_id INTEGER,
         transaction_date TEXT,
         created_at TEXT,
+        image_path TEXT,
         FOREIGN KEY (account_id) REFERENCES bank_accounts(id)
     )''')
+
+    # 兼容旧数据库：添加image_path字段
+    try:
+        c.execute("ALTER TABLE bank_transactions ADD COLUMN image_path TEXT")
+    except Exception:
+        pass
 
     c.execute('''CREATE TABLE IF NOT EXISTS salary_adjustments (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -8848,6 +8855,7 @@ class BankTab(ScrollableTab):
         self.selected_account_id = None
         self.editing_account_id = None
         self.editing_tx_id = None
+        self.tx_image_file = None  # 临时上传的交易附件图片路径
 
         # 顶部：账户管理
         top = ttk.LabelFrame(self.content, text="账户管理")
@@ -8917,20 +8925,22 @@ class BankTab(ScrollableTab):
         ttk.Label(tx_form, text="用途:").grid(row=0, column=6, sticky='e', padx=4, pady=3)
         self.tx_purpose_var = tk.StringVar()
         ttk.Entry(tx_form, textvariable=self.tx_purpose_var, width=24).grid(row=0, column=7, padx=4, pady=3)
+        self.tx_image_btn = ttk.Button(tx_form, text="选择图片/PDF", command=self.choose_tx_image)
+        self.tx_image_btn.grid(row=0, column=8, padx=4, pady=3)
         self.tx_add_btn = ttk.Button(tx_form, text="添加交易", command=self.add_or_update_tx)
-        self.tx_add_btn.grid(row=0, column=8, padx=4, pady=3)
+        self.tx_add_btn.grid(row=0, column=9, padx=4, pady=3)
         self.tx_cancel_btn = ttk.Button(tx_form, text="取消", command=self.cancel_tx_edit, state='disabled')
-        self.tx_cancel_btn.grid(row=0, column=9, padx=4, pady=3)
+        self.tx_cancel_btn.grid(row=0, column=10, padx=4, pady=3)
 
         # 交易列表
         tx_tbl = ttk.Frame(tx_frame)
         tx_tbl.pack(fill='both', expand=True, padx=4, pady=4)
-        tx_cols = ('id', 'transaction_date', 'direction', 'amount', 'purpose', 'source', 'balance_after')
+        tx_cols = ('id', 'transaction_date', 'direction', 'amount', 'purpose', 'source', 'balance_after', 'has_image')
         self.tx_tree = ttk.Treeview(tx_tbl, columns=tx_cols, show='headings', height=8)
         tx_headers = [('id', '编号', 50, 'center'), ('transaction_date', '日期', 100, 'center'),
                       ('direction', '方向', 70, 'center'), ('amount', '金额', 120, 'e'),
                       ('purpose', '用途/摘要', 250, 'w'), ('source', '来源', 100, 'center'),
-                      ('balance_after', '交易后余额', 120, 'e')]
+                      ('balance_after', '交易后余额', 120, 'e'), ('has_image', '附件', 60, 'center')]
         for cid, text, w, anchor in tx_headers:
             self.tx_tree.heading(cid, text=text)
             self.tx_tree.column(cid, width=w, anchor=anchor)
@@ -9089,21 +9099,30 @@ class BankTab(ScrollableTab):
             balances[r['id']] = balance
         for r in rows:
             source_text = r['source'] or '手动'
+            has_image = '有' if r['image_path'] else ''
             self.tx_tree.insert('', 'end', values=(
                 r['id'], r['transaction_date'] or '', r['direction'],
                 fmt_money(r['amount']), r['purpose'] or '', source_text,
-                fmt_money(balances.get(r['id'], 0))))
+                fmt_money(balances.get(r['id'], 0)), has_image))
 
     def on_tx_double(self, event=None):
         sel = self.tx_tree.selection()
         if not sel:
             return
-        self.editing_tx_id = self.tx_tree.item(sel[0], 'values')[0]
+        tx_id = self.tx_tree.item(sel[0], 'values')[0]
         conn = get_db()
-        row = conn.execute("SELECT * FROM bank_transactions WHERE id=?", (self.editing_tx_id,)).fetchone()
+        row = conn.execute("SELECT * FROM bank_transactions WHERE id=?", (tx_id,)).fetchone()
         conn.close()
         if not row:
             return
+        # 有附件时双击打开图片
+        if row['image_path']:
+            self.open_tx_image(row['image_path'])
+            return
+        # 没有附件时进入编辑模式
+        self.editing_tx_id = tx_id
+        self.tx_image_file = None
+        self.tx_image_btn.config(text="选择图片/PDF")
         self.tx_dir_var.set(row['direction'])
         self.tx_amount_var.set(str(row['amount'] or 0))
         self.tx_date_var.set(row['transaction_date'] or '')
@@ -9113,12 +9132,67 @@ class BankTab(ScrollableTab):
 
     def cancel_tx_edit(self):
         self.editing_tx_id = None
+        self.tx_image_file = None
+        self.tx_image_btn.config(text="选择图片/PDF")
         self.tx_dir_var.set('出项')
         self.tx_amount_var.set('')
         self.tx_date_var.set(datetime.now().strftime('%Y-%m-%d'))
         self.tx_purpose_var.set('')
         self.tx_add_btn.config(text="添加交易")
         self.tx_cancel_btn.config(state='disabled')
+
+    def choose_tx_image(self):
+        """选择交易附件图片或PDF"""
+        path = filedialog.askopenfilename(title="选择交易凭证图片或PDF",
+                                          filetypes=[("凭证文件", "*.jpg *.jpeg *.png *.bmp *.gif *.webp *.pdf"),
+                                                     ("图片文件", "*.jpg *.jpeg *.png *.bmp *.gif *.webp"),
+                                                     ("PDF文件", "*.pdf"),
+                                                     ("所有文件", "*.*")])
+        if path:
+            self.tx_image_file = path
+            full_name = os.path.basename(path)
+            if len(full_name) > 15:
+                name, ext = os.path.splitext(full_name)
+                display = name[:12] + "..." + ext
+            else:
+                display = full_name
+            self.tx_image_btn.config(text=f"已选: {display}")
+
+    def open_tx_image(self, image_path):
+        """打开交易附件图片查看"""
+        if not image_path:
+            return
+        p = os.path.join(INVOICE_DIR, image_path)
+        if not os.path.exists(p):
+            messagebox.showwarning("提示", "附件文件不存在")
+            return
+        try:
+            pil_img = Image.open(p)
+        except Exception as e:
+            messagebox.showerror("错误", f"无法打开图片: {e}")
+            return
+        # 创建图片查看窗口
+        viewer = tk.Toplevel(self.app.root)
+        viewer.title(f"交易凭证 - {image_path}")
+        viewer.geometry("800x600")
+        # 计算缩放比例
+        max_w, max_h = 760, 540
+        img_w, img_h = pil_img.size
+        scale = min(max_w / img_w, max_h / img_h, 1.0)
+        new_w = int(img_w * scale)
+        new_h = int(img_h * scale)
+        display_img = pil_img.resize((new_w, new_h), Image.LANCZOS)
+        photo = ImageTk.PhotoImage(display_img)
+        # 保存引用防止被回收
+        viewer._photo = photo
+        viewer._pil_img = pil_img
+        label = tk.Label(viewer, image=photo)
+        label.pack(expand=True, fill='both', padx=10, pady=10)
+        # 底部信息
+        info_frame = ttk.Frame(viewer)
+        info_frame.pack(fill='x', padx=10, pady=(0, 10))
+        ttk.Label(info_frame, text=f"原始尺寸: {img_w} x {img_h}").pack(side='left')
+        ttk.Label(info_frame, text=f"显示比例: {int(scale*100)}%").pack(side='right')
 
     def add_or_update_tx(self):
         if not self.selected_account_id:
@@ -9136,16 +9210,56 @@ class BankTab(ScrollableTab):
         if amount <= 0:
             messagebox.showwarning("提示", "金额必须大于0")
             return
+        # 处理附件图片
+        img_path = None
+        if self.tx_image_file:
+            try:
+                src = self.tx_image_file
+                ext = os.path.splitext(src)[1].lower()
+                # PDF转图片
+                if ext == '.pdf':
+                    try:
+                        pil_img = pdf_to_image(src, dpi=200)
+                        fname = f"bank_tx_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.png"
+                        dst = os.path.join(INVOICE_DIR, fname)
+                        pil_img.save(dst, 'PNG')
+                        img_path = fname
+                    except Exception as e:
+                        messagebox.showerror("错误", f"PDF转图片失败: {e}")
+                        return
+                else:
+                    fname = f"bank_tx_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}{ext}"
+                    dst = os.path.join(INVOICE_DIR, fname)
+                    shutil.copy2(src, dst)
+                    img_path = fname
+            except Exception as e:
+                messagebox.showerror("错误", f"附件复制失败: {e}")
+                return
         conn = get_db()
         if self.editing_tx_id:
-            conn.execute("""UPDATE bank_transactions SET direction=?, amount=?, transaction_date=?,
-                         purpose=? WHERE id=?""", (direction, amount, tx_date, purpose, self.editing_tx_id))
+            if img_path:
+                # 删除旧图片
+                old = conn.execute("SELECT image_path FROM bank_transactions WHERE id=?",
+                                   (self.editing_tx_id,)).fetchone()
+                if old and old['image_path']:
+                    oldp = os.path.join(INVOICE_DIR, old['image_path'])
+                    if os.path.exists(oldp):
+                        try:
+                            os.remove(oldp)
+                        except Exception:
+                            pass
+                conn.execute("""UPDATE bank_transactions SET direction=?, amount=?, transaction_date=?,
+                             purpose=?, image_path=? WHERE id=?""",
+                             (direction, amount, tx_date, purpose, img_path, self.editing_tx_id))
+            else:
+                conn.execute("""UPDATE bank_transactions SET direction=?, amount=?, transaction_date=?,
+                             purpose=? WHERE id=?""", (direction, amount, tx_date, purpose, self.editing_tx_id))
             self.app.set_status("已修改交易记录")
         else:
             conn.execute("""INSERT INTO bank_transactions(account_id, direction, amount, purpose,
-                          source, transaction_date, created_at) VALUES(?,?,?,?,?,?,?)""",
+                          source, transaction_date, created_at, image_path) VALUES(?,?,?,?,?,?,?,?)""",
                          (self.selected_account_id, direction, amount, purpose, '手动', tx_date,
-                          datetime.now().strftime('%Y-%m-%d %H:%M:%S')))
+                          datetime.now().strftime('%Y-%m-%d %H:%M:%S'), img_path))
             self.app.set_status(f"已添加{direction}交易: {fmt_money(amount)}")
         conn.commit()
         conn.close()
