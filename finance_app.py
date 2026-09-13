@@ -9188,27 +9188,26 @@ class BankTab(ScrollableTab):
             acc_row = conn.execute("SELECT name FROM bank_accounts WHERE id=?", (r['account_id'],)).fetchone()
             conn.close()
             acc_name = acc_row['name'] if acc_row else '未知'
+            # 把数据库id保存到tags中，方便后续查找
             self.tx_tree.insert('', 'end', values=(
                 idx, r['transaction_date'] or '', r['direction'],
                 fmt_money(r['amount']), r['purpose'] or '', source_text,
-                acc_name, has_image))
+                acc_name, has_image), tags=(str(r['id']),))
 
     def on_tx_double(self, event=None):
         sel = self.tx_tree.selection()
         if not sel:
             return
-        # 现在第一列是显示序号，不是数据库id，需要通过日期+金额+用途来查找
-        values = self.tx_tree.item(sel[0], 'values')
-        tx_date = values[1]
-        tx_direction = values[2]
-        tx_amount = values[3]
-        tx_purpose = values[4]
+        # 从tags中获取数据库id
+        tags = self.tx_tree.item(sel[0], 'tags')
+        if not tags:
+            return
+        try:
+            tx_id = int(tags[0])
+        except (ValueError, IndexError):
+            return
         conn = get_db()
-        # 通过日期、方向、金额、用途来查找交易记录
-        row = conn.execute("""SELECT * FROM bank_transactions WHERE transaction_date=? AND direction=?
-                              AND CAST(amount AS TEXT)=? AND (purpose=? OR (purpose IS NULL AND ?=''))
-                              ORDER BY id DESC LIMIT 1""",
-                           (tx_date, tx_direction, tx_amount, tx_purpose, tx_purpose)).fetchone()
+        row = conn.execute("SELECT * FROM bank_transactions WHERE id=?", (tx_id,)).fetchone()
         conn.close()
         if not row:
             return
@@ -9440,22 +9439,21 @@ class BankTab(ScrollableTab):
         if not sel:
             messagebox.showwarning("提示", "请先选择要删除的交易")
             return
-        # 现在第一列是显示序号，不是数据库id，需要通过日期+金额+用途来查找
-        values = self.tx_tree.item(sel[0], 'values')
-        tx_date = values[1]
-        tx_direction = values[2]
-        tx_amount = values[3]
-        tx_purpose = values[4]
+        # 从tags中获取数据库id
+        tags = self.tx_tree.item(sel[0], 'tags')
+        if not tags:
+            messagebox.showwarning("提示", "无法获取交易ID")
+            return
+        try:
+            tx_id = int(tags[0])
+        except (ValueError, IndexError):
+            messagebox.showwarning("提示", "无效的交易ID")
+            return
         if not messagebox.askyesno("确认", "确定删除该交易记录？"):
             return
         conn = get_db()
-        row = conn.execute("""SELECT id FROM bank_transactions WHERE transaction_date=? AND direction=?
-                              AND CAST(amount AS TEXT)=? AND (purpose=? OR (purpose IS NULL AND ?=''))
-                              ORDER BY id DESC LIMIT 1""",
-                           (tx_date, tx_direction, tx_amount, tx_purpose, tx_purpose)).fetchone()
-        if row:
-            conn.execute("DELETE FROM bank_transactions WHERE id=?", (row['id'],))
-            conn.commit()
+        conn.execute("DELETE FROM bank_transactions WHERE id=?", (tx_id,))
+        conn.commit()
         conn.close()
         self.refresh_transactions()
         self.refresh_accounts()
