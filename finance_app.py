@@ -8927,10 +8927,12 @@ class BankTab(ScrollableTab):
         ttk.Entry(tx_form, textvariable=self.tx_purpose_var, width=24).grid(row=0, column=7, padx=4, pady=3)
         self.tx_image_btn = ttk.Button(tx_form, text="选择图片/PDF", command=self.choose_tx_image)
         self.tx_image_btn.grid(row=0, column=8, padx=4, pady=3)
+        self.tx_paste_btn = ttk.Button(tx_form, text="粘贴图片", command=self.paste_tx_image)
+        self.tx_paste_btn.grid(row=0, column=9, padx=4, pady=3)
         self.tx_add_btn = ttk.Button(tx_form, text="添加交易", command=self.add_or_update_tx)
-        self.tx_add_btn.grid(row=0, column=9, padx=4, pady=3)
+        self.tx_add_btn.grid(row=0, column=10, padx=4, pady=3)
         self.tx_cancel_btn = ttk.Button(tx_form, text="取消", command=self.cancel_tx_edit, state='disabled')
-        self.tx_cancel_btn.grid(row=0, column=10, padx=4, pady=3)
+        self.tx_cancel_btn.grid(row=0, column=11, padx=4, pady=3)
 
         # 交易列表
         tx_tbl = ttk.Frame(tx_frame)
@@ -9123,6 +9125,7 @@ class BankTab(ScrollableTab):
         self.editing_tx_id = tx_id
         self.tx_image_file = None
         self.tx_image_btn.config(text="选择图片/PDF")
+        self.tx_paste_btn.config(text="粘贴图片")
         self.tx_dir_var.set(row['direction'])
         self.tx_amount_var.set(str(row['amount'] or 0))
         self.tx_date_var.set(row['transaction_date'] or '')
@@ -9134,6 +9137,7 @@ class BankTab(ScrollableTab):
         self.editing_tx_id = None
         self.tx_image_file = None
         self.tx_image_btn.config(text="选择图片/PDF")
+        self.tx_paste_btn.config(text="粘贴图片")
         self.tx_dir_var.set('出项')
         self.tx_amount_var.set('')
         self.tx_date_var.set(datetime.now().strftime('%Y-%m-%d'))
@@ -9158,6 +9162,31 @@ class BankTab(ScrollableTab):
                 display = full_name
             self.tx_image_btn.config(text=f"已选: {display}")
 
+    def paste_tx_image(self):
+        """从剪贴板粘贴图片"""
+        try:
+            from PIL import ImageGrab
+            pil_img = ImageGrab.grabclipboard()
+            if pil_img is None:
+                messagebox.showwarning("提示", "剪贴板中没有图片")
+                return
+            if not isinstance(pil_img, Image.Image):
+                messagebox.showwarning("提示", "剪贴板中不是图片格式")
+                return
+            # 保存剪贴板图片到临时文件
+            import tempfile
+            tmp_path = os.path.join(tempfile.gettempdir(),
+                                     f"clipboard_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.png")
+            pil_img.save(tmp_path, 'PNG')
+            self.tx_image_file = tmp_path
+            self.tx_image_btn.config(text="已选: 剪贴板图片.png")
+            self.tx_paste_btn.config(text="已粘贴")
+            self.app.set_status("已从剪贴板粘贴图片")
+        except ImportError:
+            messagebox.showerror("错误", "无法导入ImageGrab模块，请检查Pillow安装")
+        except Exception as e:
+            messagebox.showerror("错误", f"从剪贴板粘贴图片失败: {e}")
+
     def open_tx_image(self, image_path):
         """打开交易附件图片查看"""
         if not image_path:
@@ -9172,7 +9201,7 @@ class BankTab(ScrollableTab):
             messagebox.showerror("错误", f"无法打开图片: {e}")
             return
         # 创建图片查看窗口
-        viewer = tk.Toplevel(self.app.root)
+        viewer = tk.Toplevel(self)
         viewer.title(f"交易凭证 - {image_path}")
         viewer.geometry("800x600")
         # 计算缩放比例
