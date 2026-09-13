@@ -451,6 +451,7 @@ def log_status(msg):
 
 def pdf_to_image(pdf_path, page_num=0, dpi=150):
     """将PDF指定页转为PIL Image，失败返回None"""
+    # 方法1：使用PyMuPDF (fitz)
     try:
         import fitz
         doc = fitz.open(pdf_path)
@@ -458,12 +459,42 @@ def pdf_to_image(pdf_path, page_num=0, dpi=150):
             page_num = 0
         page = doc[page_num]
         mat = fitz.Matrix(dpi / 72, dpi / 72)
-        pix = page.get_pixmap(matrix=mat)
+        pix = page.get_pixmap(matrix=mat, alpha=False)  # 禁用alpha通道，确保RGB
         img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
         doc.close()
-        return img
-    except Exception:
-        return None
+        # 验证图片是否有效
+        if img and img.size[0] > 0 and img.size[1] > 0:
+            return img
+    except Exception as e:
+        print(f"PyMuPDF转换失败: {e}")
+    
+    # 方法2：使用pdf2image (需要poppler)
+    try:
+        from pdf2image import convert_from_path
+        images = convert_from_path(pdf_path, dpi=dpi, first_page=page_num+1, last_page=page_num+1)
+        if images and len(images) > 0:
+            img = images[0]
+            if img.mode != 'RGB':
+                img = img.convert('RGB')
+            if img.size[0] > 0 and img.size[1] > 0:
+                return img
+    except Exception as e:
+        print(f"pdf2image转换失败: {e}")
+    
+    # 方法3：使用wand (ImageMagick)
+    try:
+        from wand.image import Image as WandImage
+        with WandImage(filename=pdf_path, resolution=dpi) as wand_img:
+            if len(wand_img.sequence) > page_num:
+                wand_img_page = wand_img.sequence[page_num]
+                img = Image.frombytes('RGB', (wand_img_page.width, wand_img_page.height),
+                                       wand_img_page.export_pixels())
+                if img.size[0] > 0 and img.size[1] > 0:
+                    return img
+    except Exception as e:
+        print(f"wand转换失败: {e}")
+    
+    return None
 
 
 def get_invoice_image(image_path):
@@ -9280,12 +9311,29 @@ class BankTab(ScrollableTab):
         if not os.path.exists(p):
             messagebox.showwarning("提示", "附件文件不存在")
             return
+        # 检查文件大小
+        try:
+            file_size = os.path.getsize(p)
+            if file_size == 0:
+                messagebox.showerror("错误", "附件文件为空（0字节），可能是PDF转换失败导致的")
+                return
+        except Exception:
+            pass
         try:
             pil_img = Image.open(p)
+            # 加载图片数据，验证是否完整
+            pil_img.load()
+            # 确保是RGB模式
             if pil_img.mode != 'RGB':
                 pil_img = pil_img.convert('RGB')
+            # 限制图片最大尺寸，避免太大导致崩溃
+            max_size = 4096
+            if pil_img.size[0] > max_size or pil_img.size[1] > max_size:
+                ratio = min(max_size / pil_img.size[0], max_size / pil_img.size[1])
+                new_size = (int(pil_img.size[0] * ratio), int(pil_img.size[1] * ratio))
+                pil_img = pil_img.resize(new_size, Image.LANCZOS)
         except Exception as e:
-            messagebox.showerror("错误", f"无法打开图片: {e}")
+            messagebox.showerror("错误", f"无法打开图片: {e}\n\n可能原因：\n1. 图片文件损坏\n2. PDF转换失败\n3. 图片格式不支持")
             return
         # 创建图片查看窗口
         viewer = tk.Toplevel()
@@ -9414,14 +9462,48 @@ class BankTab(ScrollableTab):
                 if ext == '.pdf':
                     try:
                         pil_img = pdf_to_image(src, dpi=200)
+                        if pil_img is None:
+                            messagebox.showerror("错误", "PDF转图片失败：无法解析该PDF文件，请检查文件是否损坏或有密码保护")
+                            return
+                        # 确保是RGB模式
+                        if pil_img.mode != 'RGB':
+                            pil_img = pil_img.convert('RGB')
+                        # 限制图片最大尺寸，避免太大导致打开失败
+                        max_size = 4096
+                        if pil_img.size[0] > max_size or pil_img.size[1] > max_size:
+                            ratio = min(max_size / pil_img.size[0], max_size / pil_img.size[1])
+                            new_size = (int(pil_img.size[0] * ratio), int(pil_img.size[1] * ratio))
+                            pil_img = pil_img.resize(new_size, Image.LANCZOS)
                         fname = f"bank_tx_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.png"
                         dst = os.path.join(INVOICE_DIR, fname)
-                        pil_img.save(dst, 'PNG')
+                        pil_img.save(dst, 'PNG', optimize=True)
+                        # 验证保存的图片是否可以正常打开
+                        try:
+                            verify_img = Image.open(dst)
+                            verify_img.load()
+                            verify_img.close()
+                        except Exception as ve:
+                            # 保存的图片有问题，删除并报错
+                            if os.path.exists(dst):
+                                try:
+                                    os.remove(dst)
+                                except Exception:
+                                    pass
+                            messagebox.showerror("错误", f"PDF转图片后验证失败: {ve}")
+                            return
                         img_path = fname
                     except Exception as e:
                         messagebox.showerror("错误", f"PDF转图片失败: {e}")
                         return
                 else:
+                    # 验证图片文件是否可以正常打开
+                    try:
+                        verify_img = Image.open(src)
+                        verify_img.load()
+                        verify_img.close()
+                    except Exception as ve:
+                        messagebox.showerror("错误", f"图片文件无法打开: {ve}")
+                        return
                     fname = f"bank_tx_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}{ext}"
                     dst = os.path.join(INVOICE_DIR, fname)
                     shutil.copy2(src, dst)
