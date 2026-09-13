@@ -8857,6 +8857,9 @@ class BankTab(ScrollableTab):
         self.editing_account_id = None
         self.editing_tx_id = None
         self.tx_image_file = None  # 临时上传的交易附件图片路径
+        self.tx_filter_account = tk.StringVar(value='全部账户')  # 交易筛选：账户
+        self.tx_filter_type = tk.StringVar(value='全部时间')  # 交易筛选：时间类型
+        self.tx_filter_value = tk.StringVar()  # 交易筛选：日期值
 
         # 顶部：账户管理
         top = ttk.LabelFrame(self.content, text="账户管理")
@@ -8910,6 +8913,25 @@ class BankTab(ScrollableTab):
         tx_frame = ttk.LabelFrame(self.content, text="交易记录")
         tx_frame.pack(fill='both', expand=True, padx=10, pady=4)
 
+        # 筛选栏
+        filter_bar = ttk.Frame(tx_frame)
+        filter_bar.pack(fill='x', padx=8, pady=(4, 2))
+        ttk.Label(filter_bar, text="账户:").pack(side='left', padx=(0, 4))
+        self.tx_filter_account_combo = ttk.Combobox(filter_bar, textvariable=self.tx_filter_account,
+                                                      values=['全部账户'], width=18, state='readonly')
+        self.tx_filter_account_combo.pack(side='left', padx=4)
+        self.tx_filter_account_combo.bind('<<ComboboxSelected>>', lambda e: self.refresh_transactions())
+        ttk.Label(filter_bar, text="时间:").pack(side='left', padx=(10, 4))
+        self.tx_filter_type_combo = ttk.Combobox(filter_bar, textvariable=self.tx_filter_type,
+                                                    values=['全部时间', '按年', '按月', '按日'], width=10, state='readonly')
+        self.tx_filter_type_combo.pack(side='left', padx=4)
+        self.tx_filter_type_combo.bind('<<ComboboxSelected>>', self._on_filter_type_change)
+        self.tx_filter_value_combo = ttk.Combobox(filter_bar, textvariable=self.tx_filter_value,
+                                                    width=12, state='readonly')
+        self.tx_filter_value_combo.pack(side='left', padx=4)
+        self.tx_filter_value_combo.bind('<<ComboboxSelected>>', lambda e: self.refresh_transactions())
+        ttk.Button(filter_bar, text="重置筛选", command=self._reset_tx_filter).pack(side='left', padx=10)
+
         # 交易表单
         tx_form = ttk.Frame(tx_frame)
         tx_form.pack(fill='x', padx=8, pady=4)
@@ -8938,12 +8960,12 @@ class BankTab(ScrollableTab):
         # 交易列表
         tx_tbl = ttk.Frame(tx_frame)
         tx_tbl.pack(fill='both', expand=True, padx=4, pady=4)
-        tx_cols = ('id', 'transaction_date', 'direction', 'amount', 'purpose', 'source', 'balance_after', 'has_image')
+        tx_cols = ('id', 'transaction_date', 'direction', 'amount', 'purpose', 'source', 'account_name', 'has_image')
         self.tx_tree = ttk.Treeview(tx_tbl, columns=tx_cols, show='headings', height=8)
         tx_headers = [('id', '编号', 50, 'center'), ('transaction_date', '日期', 100, 'center'),
                       ('direction', '方向', 70, 'center'), ('amount', '金额', 120, 'e'),
                       ('purpose', '用途/摘要', 250, 'w'), ('source', '来源', 100, 'center'),
-                      ('balance_after', '交易后余额', 120, 'e'), ('has_image', '附件', 60, 'center')]
+                      ('account_name', '账户', 120, 'center'), ('has_image', '附件', 60, 'center')]
         for cid, text, w, anchor in tx_headers:
             self.tx_tree.heading(cid, text=text)
             self.tx_tree.column(cid, width=w, anchor=anchor)
@@ -8994,6 +9016,11 @@ class BankTab(ScrollableTab):
         conn = get_db()
         rows = conn.execute("SELECT * FROM bank_accounts ORDER BY id").fetchall()
         conn.close()
+        # 更新账户筛选下拉框
+        account_names = ['全部账户'] + [r['name'] for r in rows]
+        self.tx_filter_account_combo['values'] = account_names
+        if self.tx_filter_account.get() not in account_names:
+            self.tx_filter_account.set('全部账户')
         for r in rows:
             bal = self._get_balance(r['id'])
             self.acc_tree.insert('', 'end', values=(
@@ -9082,39 +9109,106 @@ class BankTab(ScrollableTab):
         self.refresh_stats()
         self.app.set_status(f"已删除账户: {acc_name}")
 
+    def _on_filter_type_change(self, event=None):
+        """时间筛选类型变化时更新下拉框选项"""
+        filter_type = self.tx_filter_type.get()
+        conn = get_db()
+        if filter_type == '按年':
+            rows = conn.execute("SELECT DISTINCT substr(transaction_date,1,4) as y FROM bank_transactions WHERE transaction_date IS NOT NULL AND transaction_date != '' ORDER BY y DESC").fetchall()
+            values = [r['y'] for r in rows if r['y']]
+        elif filter_type == '按月':
+            rows = conn.execute("SELECT DISTINCT substr(transaction_date,1,7) as m FROM bank_transactions WHERE transaction_date IS NOT NULL AND transaction_date != '' ORDER BY m DESC").fetchall()
+            values = [r['m'] for r in rows if r['m']]
+        elif filter_type == '按日':
+            rows = conn.execute("SELECT DISTINCT transaction_date as d FROM bank_transactions WHERE transaction_date IS NOT NULL AND transaction_date != '' ORDER BY d DESC").fetchall()
+            values = [r['d'] for r in rows if r['d']]
+        else:
+            values = []
+        conn.close()
+        self.tx_filter_value_combo['values'] = values
+        if values:
+            self.tx_filter_value.set(values[0])
+        else:
+            self.tx_filter_value.set('')
+        self.refresh_transactions()
+
+    def _reset_tx_filter(self):
+        """重置交易筛选"""
+        self.tx_filter_account.set('全部账户')
+        self.tx_filter_type.set('全部时间')
+        self.tx_filter_value.set('')
+        self.tx_filter_value_combo['values'] = []
+        self.refresh_transactions()
+
     def refresh_transactions(self):
         for i in self.tx_tree.get_children():
             self.tx_tree.delete(i)
-        if not self.selected_account_id:
-            return
+        # 构建筛选条件
+        conditions = []
+        params = []
+        # 账户筛选
+        filter_account = self.tx_filter_account.get()
+        if filter_account and filter_account != '全部账户':
+            conn = get_db()
+            acc_row = conn.execute("SELECT id FROM bank_accounts WHERE name=?", (filter_account,)).fetchone()
+            conn.close()
+            if acc_row:
+                conditions.append("account_id=?")
+                params.append(acc_row['id'])
+        elif not self.selected_account_id and filter_account == '全部账户':
+            pass  # 显示全部账户
+        elif self.selected_account_id and filter_account == '全部账户':
+            pass  # 显示全部账户（筛选优先）
+        # 时间筛选
+        filter_type = self.tx_filter_type.get()
+        filter_value = self.tx_filter_value.get()
+        if filter_type == '按年' and filter_value:
+            conditions.append("substr(transaction_date,1,4)=?")
+            params.append(filter_value)
+        elif filter_type == '按月' and filter_value:
+            conditions.append("substr(transaction_date,1,7)=?")
+            params.append(filter_value)
+        elif filter_type == '按日' and filter_value:
+            conditions.append("transaction_date=?")
+            params.append(filter_value)
+        # 构建查询
+        query = "SELECT * FROM bank_transactions"
+        if conditions:
+            query += " WHERE " + " AND ".join(conditions)
+        query += " ORDER BY transaction_date ASC, id ASC"  # 按时间正序，时间越早编号越靠前
         conn = get_db()
-        rows = conn.execute("""SELECT * FROM bank_transactions WHERE account_id=?
-                             ORDER BY transaction_date DESC, id DESC""", (self.selected_account_id,)).fetchall()
+        rows = conn.execute(query, params).fetchall()
         conn.close()
-        # 计算每笔交易后的余额（按时间正序累计，再倒序显示）
-        balance = 0
-        balances = {}
-        for r in sorted(rows, key=lambda x: (x['transaction_date'] or '', x['id'])):
-            if r['direction'] == '进项':
-                balance += r['amount']
-            else:
-                balance -= r['amount']
-            balances[r['id']] = balance
-        for r in rows:
+        # 编号按时间顺序从1开始
+        for idx, r in enumerate(rows, 1):
             source_text = r['source'] or '手动'
             has_image = '有' if r['image_path'] else ''
+            # 获取账户名称
+            conn = get_db()
+            acc_row = conn.execute("SELECT name FROM bank_accounts WHERE id=?", (r['account_id'],)).fetchone()
+            conn.close()
+            acc_name = acc_row['name'] if acc_row else '未知'
             self.tx_tree.insert('', 'end', values=(
-                r['id'], r['transaction_date'] or '', r['direction'],
+                idx, r['transaction_date'] or '', r['direction'],
                 fmt_money(r['amount']), r['purpose'] or '', source_text,
-                fmt_money(balances.get(r['id'], 0)), has_image))
+                acc_name, has_image))
 
     def on_tx_double(self, event=None):
         sel = self.tx_tree.selection()
         if not sel:
             return
-        tx_id = self.tx_tree.item(sel[0], 'values')[0]
+        # 现在第一列是显示序号，不是数据库id，需要通过日期+金额+用途来查找
+        values = self.tx_tree.item(sel[0], 'values')
+        tx_date = values[1]
+        tx_direction = values[2]
+        tx_amount = values[3]
+        tx_purpose = values[4]
         conn = get_db()
-        row = conn.execute("SELECT * FROM bank_transactions WHERE id=?", (tx_id,)).fetchone()
+        # 通过日期、方向、金额、用途来查找交易记录
+        row = conn.execute("""SELECT * FROM bank_transactions WHERE transaction_date=? AND direction=?
+                              AND CAST(amount AS TEXT)=? AND (purpose=? OR (purpose IS NULL AND ?=''))
+                              ORDER BY id DESC LIMIT 1""",
+                           (tx_date, tx_direction, tx_amount, tx_purpose, tx_purpose)).fetchone()
         conn.close()
         if not row:
             return
@@ -9123,7 +9217,7 @@ class BankTab(ScrollableTab):
             self.open_tx_image(row['image_path'])
             return
         # 没有附件时进入编辑模式
-        self.editing_tx_id = tx_id
+        self.editing_tx_id = row['id']
         self.tx_image_file = None
         self.tx_image_btn.config(text="选择图片/PDF")
         self.tx_paste_btn.config(text="粘贴图片")
@@ -9189,61 +9283,83 @@ class BankTab(ScrollableTab):
             messagebox.showerror("错误", f"从剪贴板粘贴图片失败: {e}")
 
     def open_tx_image(self, image_path):
-        """打开交易附件图片查看"""
+        """打开交易附件图片查看（软件自带预览窗口）"""
         if not image_path:
             return
         p = os.path.join(INVOICE_DIR, image_path)
         if not os.path.exists(p):
             messagebox.showwarning("提示", "附件文件不存在")
             return
-        # 优先用系统默认图片查看器打开
-        try:
-            if sys.platform == 'win32':
-                os.startfile(p)
-                self.app.set_status(f"已打开附件: {image_path}")
-                return
-            elif sys.platform == 'darwin':
-                subprocess.call(['open', p])
-                self.app.set_status(f"已打开附件: {image_path}")
-                return
-            else:
-                subprocess.call(['xdg-open', p])
-                self.app.set_status(f"已打开附件: {image_path}")
-                return
-        except Exception as e:
-            # 系统打开失败，使用内置查看器
-            pass
-        # 内置图片查看器
         try:
             pil_img = Image.open(p)
+            if pil_img.mode != 'RGB':
+                pil_img = pil_img.convert('RGB')
         except Exception as e:
             messagebox.showerror("错误", f"无法打开图片: {e}")
             return
         # 创建图片查看窗口
         viewer = tk.Toplevel()
         viewer.title(f"交易凭证 - {image_path}")
-        viewer.geometry("800x600")
-        # 计算缩放比例
-        max_w, max_h = 760, 540
+        viewer.geometry("900x700")
+        viewer.minsize(400, 300)
+        # 保存图片引用到窗口对象，防止被垃圾回收
+        viewer._original_img = pil_img
+        viewer._zoom_scale = 1.0
+        # 顶部控制栏
+        ctrl = ttk.Frame(viewer, padding=6)
+        ctrl.pack(fill='x', side='top')
+        ttk.Label(ctrl, text=f"原始尺寸: {pil_img.size[0]} x {pil_img.size[1]}").pack(side='left', padx=4)
+        ttk.Button(ctrl, text="放大", command=lambda: self._tx_viewer_zoom(viewer, 1.2)).pack(side='right', padx=2)
+        ttk.Button(ctrl, text="缩小", command=lambda: self._tx_viewer_zoom(viewer, 0.8)).pack(side='right', padx=2)
+        ttk.Button(ctrl, text="适应窗口", command=lambda: self._tx_viewer_fit(viewer)).pack(side='right', padx=2)
+        ttk.Button(ctrl, text="关闭", command=viewer.destroy).pack(side='right', padx=2)
+        # 图片区域（带滚动条）
+        img_frame = ttk.Frame(viewer)
+        img_frame.pack(fill='both', expand=True, padx=8, pady=(0, 8))
+        canvas = tk.Canvas(img_frame, bg='#2b2b2b', highlightthickness=0)
+        canvas.pack(side='left', fill='both', expand=True)
+        sb_y = ttk.Scrollbar(img_frame, orient='vertical', command=canvas.yview)
+        sb_y.pack(side='right', fill='y')
+        sb_x = ttk.Scrollbar(viewer, orient='horizontal', command=canvas.xview)
+        sb_x.pack(fill='x', side='bottom', padx=8)
+        canvas.configure(yscrollcommand=sb_y.set, xscrollcommand=sb_x.set)
+        # 保存canvas引用
+        viewer._canvas = canvas
+        # 初始适应窗口
+        viewer.after(100, lambda: self._tx_viewer_fit(viewer))
+        self.app.set_status(f"已打开附件: {image_path}")
+
+    def _tx_viewer_fit(self, viewer):
+        """适应窗口显示图片"""
+        canvas = viewer._canvas
+        pil_img = viewer._original_img
+        canvas.update_idletasks()
+        cw = max(100, canvas.winfo_width())
+        ch = max(100, canvas.winfo_height())
         img_w, img_h = pil_img.size
-        scale = min(max_w / img_w, max_h / img_h, 1.0)
-        new_w = int(img_w * scale)
-        new_h = int(img_h * scale)
+        scale = min(cw / img_w, ch / img_h, 1.0)
+        viewer._zoom_scale = scale
+        self._tx_viewer_redraw(viewer)
+
+    def _tx_viewer_zoom(self, viewer, factor):
+        """缩放图片"""
+        viewer._zoom_scale = max(0.1, min(10.0, viewer._zoom_scale * factor))
+        self._tx_viewer_redraw(viewer)
+
+    def _tx_viewer_redraw(self, viewer):
+        """重绘图片"""
+        canvas = viewer._canvas
+        pil_img = viewer._original_img
+        scale = viewer._zoom_scale
+        img_w, img_h = pil_img.size
+        new_w = max(1, int(img_w * scale))
+        new_h = max(1, int(img_h * scale))
         display_img = pil_img.resize((new_w, new_h), Image.LANCZOS)
         photo = ImageTk.PhotoImage(display_img)
-        # 保存引用防止被回收
-        viewer._photo = photo
-        viewer._pil_img = pil_img
-        # 使用Canvas显示图片（更可靠）
-        canvas = tk.Canvas(viewer, bg='white', highlightthickness=0)
-        canvas.pack(expand=True, fill='both', padx=10, pady=10)
-        canvas.create_image(400, 300, image=photo, anchor='center')
-        # 底部信息
-        info_frame = ttk.Frame(viewer)
-        info_frame.pack(fill='x', padx=10, pady=(0, 10))
-        ttk.Label(info_frame, text=f"原始尺寸: {img_w} x {img_h}").pack(side='left')
-        ttk.Label(info_frame, text=f"显示比例: {int(scale*100)}%").pack(side='right')
-        self.app.set_status(f"已打开附件: {image_path}")
+        viewer._current_photo = photo  # 保存引用防止被回收
+        canvas.delete('all')
+        canvas.create_image(0, 0, image=photo, anchor='nw')
+        canvas.configure(scrollregion=(0, 0, new_w, new_h))
 
     def add_or_update_tx(self):
         if not self.selected_account_id:
@@ -9324,12 +9440,22 @@ class BankTab(ScrollableTab):
         if not sel:
             messagebox.showwarning("提示", "请先选择要删除的交易")
             return
-        tx_id = self.tx_tree.item(sel[0], 'values')[0]
+        # 现在第一列是显示序号，不是数据库id，需要通过日期+金额+用途来查找
+        values = self.tx_tree.item(sel[0], 'values')
+        tx_date = values[1]
+        tx_direction = values[2]
+        tx_amount = values[3]
+        tx_purpose = values[4]
         if not messagebox.askyesno("确认", "确定删除该交易记录？"):
             return
         conn = get_db()
-        conn.execute("DELETE FROM bank_transactions WHERE id=?", (tx_id,))
-        conn.commit()
+        row = conn.execute("""SELECT id FROM bank_transactions WHERE transaction_date=? AND direction=?
+                              AND CAST(amount AS TEXT)=? AND (purpose=? OR (purpose IS NULL AND ?=''))
+                              ORDER BY id DESC LIMIT 1""",
+                           (tx_date, tx_direction, tx_amount, tx_purpose, tx_purpose)).fetchone()
+        if row:
+            conn.execute("DELETE FROM bank_transactions WHERE id=?", (row['id'],))
+            conn.commit()
         conn.close()
         self.refresh_transactions()
         self.refresh_accounts()
