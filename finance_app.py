@@ -8858,8 +8858,8 @@ class BankTab(ScrollableTab):
         self.editing_tx_id = None
         self.tx_image_file = None  # 临时上传的交易附件图片路径
         self.tx_filter_account = tk.StringVar(value='全部账户')  # 交易筛选：账户
-        self.tx_filter_type = tk.StringVar(value='全部时间')  # 交易筛选：时间类型
-        self.tx_filter_value = tk.StringVar()  # 交易筛选：日期值
+        self.tx_filter_year = tk.StringVar(value='全部年份')  # 交易筛选：年份
+        self.tx_filter_month = tk.StringVar(value='全部月份')  # 交易筛选：月份
 
         # 顶部：账户管理
         top = ttk.LabelFrame(self.content, text="账户管理")
@@ -8921,15 +8921,18 @@ class BankTab(ScrollableTab):
                                                       values=['全部账户'], width=18, state='readonly')
         self.tx_filter_account_combo.pack(side='left', padx=4)
         self.tx_filter_account_combo.bind('<<ComboboxSelected>>', lambda e: self.refresh_transactions())
-        ttk.Label(filter_bar, text="时间:").pack(side='left', padx=(10, 4))
-        self.tx_filter_type_combo = ttk.Combobox(filter_bar, textvariable=self.tx_filter_type,
-                                                    values=['全部时间', '按年', '按月', '按日'], width=10, state='readonly')
-        self.tx_filter_type_combo.pack(side='left', padx=4)
-        self.tx_filter_type_combo.bind('<<ComboboxSelected>>', self._on_filter_type_change)
-        self.tx_filter_value_combo = ttk.Combobox(filter_bar, textvariable=self.tx_filter_value,
-                                                    width=12, state='readonly')
-        self.tx_filter_value_combo.pack(side='left', padx=4)
-        self.tx_filter_value_combo.bind('<<ComboboxSelected>>', lambda e: self.refresh_transactions())
+        ttk.Label(filter_bar, text="年份:").pack(side='left', padx=(10, 4))
+        self.tx_filter_year_combo = ttk.Combobox(filter_bar, textvariable=self.tx_filter_year,
+                                                    values=['全部年份'], width=10, state='readonly')
+        self.tx_filter_year_combo.pack(side='left', padx=4)
+        self.tx_filter_year_combo.bind('<<ComboboxSelected>>', lambda e: self.refresh_transactions())
+        ttk.Label(filter_bar, text="月份:").pack(side='left', padx=(10, 4))
+        self.tx_filter_month_combo = ttk.Combobox(filter_bar, textvariable=self.tx_filter_month,
+                                                     values=['全部月份', '1月', '2月', '3月', '4月', '5月', '6月',
+                                                             '7月', '8月', '9月', '10月', '11月', '12月'],
+                                                     width=10, state='readonly')
+        self.tx_filter_month_combo.pack(side='left', padx=4)
+        self.tx_filter_month_combo.bind('<<ComboboxSelected>>', lambda e: self.refresh_transactions())
         ttk.Button(filter_bar, text="重置筛选", command=self._reset_tx_filter).pack(side='left', padx=10)
 
         # 交易表单
@@ -9021,6 +9024,14 @@ class BankTab(ScrollableTab):
         self.tx_filter_account_combo['values'] = account_names
         if self.tx_filter_account.get() not in account_names:
             self.tx_filter_account.set('全部账户')
+        # 更新年份筛选下拉框
+        conn = get_db()
+        year_rows = conn.execute("SELECT DISTINCT substr(transaction_date,1,4) as y FROM bank_transactions WHERE transaction_date IS NOT NULL AND transaction_date != '' ORDER BY y DESC").fetchall()
+        conn.close()
+        year_values = ['全部年份'] + [r['y'] for r in year_rows if r['y']]
+        self.tx_filter_year_combo['values'] = year_values
+        if self.tx_filter_year.get() not in year_values:
+            self.tx_filter_year.set('全部年份')
         for r in rows:
             bal = self._get_balance(r['id'])
             self.acc_tree.insert('', 'end', values=(
@@ -9109,35 +9120,19 @@ class BankTab(ScrollableTab):
         self.refresh_stats()
         self.app.set_status(f"已删除账户: {acc_name}")
 
-    def _on_filter_type_change(self, event=None):
-        """时间筛选类型变化时更新下拉框选项"""
-        filter_type = self.tx_filter_type.get()
-        conn = get_db()
-        if filter_type == '按年':
-            rows = conn.execute("SELECT DISTINCT substr(transaction_date,1,4) as y FROM bank_transactions WHERE transaction_date IS NOT NULL AND transaction_date != '' ORDER BY y DESC").fetchall()
-            values = [r['y'] for r in rows if r['y']]
-        elif filter_type == '按月':
-            rows = conn.execute("SELECT DISTINCT substr(transaction_date,1,7) as m FROM bank_transactions WHERE transaction_date IS NOT NULL AND transaction_date != '' ORDER BY m DESC").fetchall()
-            values = [r['m'] for r in rows if r['m']]
-        elif filter_type == '按日':
-            rows = conn.execute("SELECT DISTINCT transaction_date as d FROM bank_transactions WHERE transaction_date IS NOT NULL AND transaction_date != '' ORDER BY d DESC").fetchall()
-            values = [r['d'] for r in rows if r['d']]
-        else:
-            values = []
-        conn.close()
-        self.tx_filter_value_combo['values'] = values
-        if values:
-            self.tx_filter_value.set(values[0])
-        else:
-            self.tx_filter_value.set('')
+    def _on_filter_year_change(self, event=None):
+        """年份筛选变化时刷新"""
+        self.refresh_transactions()
+
+    def _on_filter_month_change(self, event=None):
+        """月份筛选变化时刷新"""
         self.refresh_transactions()
 
     def _reset_tx_filter(self):
         """重置交易筛选"""
         self.tx_filter_account.set('全部账户')
-        self.tx_filter_type.set('全部时间')
-        self.tx_filter_value.set('')
-        self.tx_filter_value_combo['values'] = []
+        self.tx_filter_year.set('全部年份')
+        self.tx_filter_month.set('全部月份')
         self.refresh_transactions()
 
     def refresh_transactions(self):
@@ -9155,22 +9150,18 @@ class BankTab(ScrollableTab):
             if acc_row:
                 conditions.append("account_id=?")
                 params.append(acc_row['id'])
-        elif not self.selected_account_id and filter_account == '全部账户':
-            pass  # 显示全部账户
-        elif self.selected_account_id and filter_account == '全部账户':
-            pass  # 显示全部账户（筛选优先）
-        # 时间筛选
-        filter_type = self.tx_filter_type.get()
-        filter_value = self.tx_filter_value.get()
-        if filter_type == '按年' and filter_value:
+        # 年份筛选
+        filter_year = self.tx_filter_year.get()
+        if filter_year and filter_year != '全部年份':
             conditions.append("substr(transaction_date,1,4)=?")
-            params.append(filter_value)
-        elif filter_type == '按月' and filter_value:
-            conditions.append("substr(transaction_date,1,7)=?")
-            params.append(filter_value)
-        elif filter_type == '按日' and filter_value:
-            conditions.append("transaction_date=?")
-            params.append(filter_value)
+            params.append(filter_year)
+        # 月份筛选
+        filter_month = self.tx_filter_month.get()
+        if filter_month and filter_month != '全部月份':
+            # 提取月份数字（去掉"月"字）
+            month_num = filter_month.replace('月', '')
+            conditions.append("substr(transaction_date,6,2)=?")
+            params.append(month_num.zfill(2))
         # 构建查询
         query = "SELECT * FROM bank_transactions"
         if conditions:
