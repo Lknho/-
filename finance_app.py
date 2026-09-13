@@ -4,6 +4,7 @@
 功能：人员管理、发票报销、工资结算、统计汇总
 """
 import os
+import subprocess
 import sys
 import time
 import math
@@ -9195,13 +9196,31 @@ class BankTab(ScrollableTab):
         if not os.path.exists(p):
             messagebox.showwarning("提示", "附件文件不存在")
             return
+        # 优先用系统默认图片查看器打开
+        try:
+            if sys.platform == 'win32':
+                os.startfile(p)
+                self.app.set_status(f"已打开附件: {image_path}")
+                return
+            elif sys.platform == 'darwin':
+                subprocess.call(['open', p])
+                self.app.set_status(f"已打开附件: {image_path}")
+                return
+            else:
+                subprocess.call(['xdg-open', p])
+                self.app.set_status(f"已打开附件: {image_path}")
+                return
+        except Exception as e:
+            # 系统打开失败，使用内置查看器
+            pass
+        # 内置图片查看器
         try:
             pil_img = Image.open(p)
         except Exception as e:
             messagebox.showerror("错误", f"无法打开图片: {e}")
             return
         # 创建图片查看窗口
-        viewer = tk.Toplevel(self)
+        viewer = tk.Toplevel()
         viewer.title(f"交易凭证 - {image_path}")
         viewer.geometry("800x600")
         # 计算缩放比例
@@ -9215,13 +9234,16 @@ class BankTab(ScrollableTab):
         # 保存引用防止被回收
         viewer._photo = photo
         viewer._pil_img = pil_img
-        label = tk.Label(viewer, image=photo)
-        label.pack(expand=True, fill='both', padx=10, pady=10)
+        # 使用Canvas显示图片（更可靠）
+        canvas = tk.Canvas(viewer, bg='white', highlightthickness=0)
+        canvas.pack(expand=True, fill='both', padx=10, pady=10)
+        canvas.create_image(400, 300, image=photo, anchor='center')
         # 底部信息
         info_frame = ttk.Frame(viewer)
         info_frame.pack(fill='x', padx=10, pady=(0, 10))
         ttk.Label(info_frame, text=f"原始尺寸: {img_w} x {img_h}").pack(side='left')
         ttk.Label(info_frame, text=f"显示比例: {int(scale*100)}%").pack(side='right')
+        self.app.set_status(f"已打开附件: {image_path}")
 
     def add_or_update_tx(self):
         if not self.selected_account_id:
