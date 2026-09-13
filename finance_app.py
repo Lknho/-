@@ -10305,14 +10305,14 @@ class AnnotationEditor(tk.Toplevel):
                 resized.close()
             except Exception:
                 pass
-            try:
-                orig_img.close()
-            except Exception:
-                pass
 
         except Exception as e:
             _log_ocr_error(f"人工确认编辑器redraw失败: {e}")
         finally:
+            try:
+                orig_img.close()
+            except Exception:
+                pass
             self._redrawing = False
 
 
@@ -12578,13 +12578,24 @@ class BatchInvoiceTab(ScrollableTab):
                 self.after(0, lambda i=idx, t=total, n=fname:
                            self._update_progress(i, t, f"识别中: {n}"))
                 try:
-                    if fpath.lower().endswith('.pdf'):
-                        img = pdf_to_image(fpath)
-                    else:
-                        img = Image.open(fpath)
-                    if img is None:
+                    img = None
+                    try:
+                        if fpath.lower().endswith('.pdf'):
+                            img = pdf_to_image(fpath)
+                        else:
+                            img = Image.open(fpath)
+                        if img is None:
+                            failed += 1
+                            details.append(f"[跳过] {fname}: 无法加载")
+                            continue
+                    except Exception as e:
                         failed += 1
-                        details.append(f"[跳过] {fname}: 无法加载")
+                        details.append(f"[跳过] {fname}: 加载失败 - {e}")
+                        if img:
+                            try:
+                                img.close()
+                            except Exception:
+                                pass
                         continue
                     max_side = 8000
                     w, h = img.size
@@ -12620,6 +12631,12 @@ class BatchInvoiceTab(ScrollableTab):
                     failed += 1
                     _log_ocr_error(f"支付列表识别失败 {fname}: {e}")
                     details.append(f"[失败] {fname}: {e}")
+                finally:
+                    if 'img' in dir() and img:
+                        try:
+                            img.close()
+                        except Exception:
+                            pass
             # 全部识别完后，在主线程逐个处理确认编辑器
             self.after(0, lambda: self._process_paylist_queue(total_files, total_recognized, failed, details))
 
@@ -12953,6 +12970,7 @@ class BatchInvoiceTab(ScrollableTab):
                 raise
         else:
             pages = 1
+            pil_img = None
             try:
                 pil_img = Image.open(fpath)
                 if pil_img.mode != 'RGB':
@@ -13013,12 +13031,15 @@ class BatchInvoiceTab(ScrollableTab):
                     })
                     # 释放OpenCV图像内存
                     del _cv_img, _gray, _binary, _contour
-                # 释放图片内存
-                pil_img.close()
-                pil_img = None
             except Exception as e:
                 _log_ocr_error(f"图片处理失败 {fpath}: {e}")
                 raise
+            finally:
+                if pil_img:
+                    try:
+                        pil_img.close()
+                    except Exception:
+                        pass
 
         return {'pages': pages, 'split': split_count, 'saved': saved,
                 'page_details': page_details, 'annotate_paths': annotate_paths,
@@ -13934,6 +13955,26 @@ if __name__ == '__main__':
         except Exception:
             pass
     sys.excepthook = _excepthook
+    # 增强：线程异常处理（防止子线程异常导致闪退）
+    import threading
+    _orig_thread_init = threading.Thread.__init__
+    def _thread_init(self, *args, **kwargs):
+        _orig_thread_init(self, *args, **kwargs)
+        _orig_run = self.run
+        def _safe_run():
+            try:
+                _orig_run()
+            except Exception as e:
+                import traceback
+                try:
+                    with open(os.path.join(get_base_dir(), 'crash_log.txt'), 'a', encoding='utf-8') as f:
+                        f.write(f"[{datetime.now()}] [线程异常] {self.name}\n")
+                        f.write(''.join(traceback.format_exc()))
+                        f.write("\n")
+                except Exception:
+                    pass
+        self.run = _safe_run
+    threading.Thread.__init__ = _thread_init
 
     # Tkinter回调异常处理（捕获after回调和事件绑定中的异常，避免闪退）
     _orig_report_callback_exception = tk.Tk.report_callback_exception
@@ -13952,6 +13993,18 @@ if __name__ == '__main__':
             pass
         # 不重新抛出异常，避免程序闪退
     tk.Tk.report_callback_exception = _report_callback_exception
+    # 增强：防止Tkinter回调中的内存泄露（定期清理）
+    def _periodic_cleanup():
+        try:
+            import gc
+            gc.collect()
+        except Exception:
+            pass
+        # 每60秒清理一次
+        try:
+            app.after(60000, _periodic_cleanup)
+        except Exception:
+            pass
 
     # === 先初始化数据库（读取主题设置需要） ===
     init_db()
