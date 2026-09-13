@@ -3750,16 +3750,17 @@ class InvoiceTab(ScrollableTab):
         # 按钮独立一行，左对齐均匀排列
         btn_frame = ttk.Frame(form)
         btn_frame.grid(row=4, column=0, columnspan=8, sticky='we', padx=2, pady=(6, 2))
-        for i in range(5):
+        for i in range(6):
             btn_frame.columnconfigure(i, weight=1)
         ttk.Button(btn_frame, text="选择图片/PDF", command=self.choose_image).grid(row=0, column=0, sticky='we', padx=2)
-        ttk.Button(btn_frame, text="剪贴板粘贴", command=self.paste_from_clipboard, style='Secondary.TButton').grid(row=0, column=1, sticky='we', padx=2)
+        ttk.Button(btn_frame, text="合并两页", command=self.merge_two_pages, style='Secondary.TButton').grid(row=0, column=1, sticky='we', padx=2)
+        ttk.Button(btn_frame, text="剪贴板粘贴", command=self.paste_from_clipboard, style='Secondary.TButton').grid(row=0, column=2, sticky='we', padx=2)
         self.ocr_btn = ttk.Button(btn_frame, text="识别发票号", command=self.ocr_invoice, style='Secondary.TButton')
-        self.ocr_btn.grid(row=0, column=2, sticky='we', padx=2)
+        self.ocr_btn.grid(row=0, column=3, sticky='we', padx=2)
         self.add_btn = ttk.Button(btn_frame, text="添加", command=self.add_or_update)
-        self.add_btn.grid(row=0, column=3, sticky='we', padx=2)
+        self.add_btn.grid(row=0, column=4, sticky='we', padx=2)
         self.cancel_btn = ttk.Button(btn_frame, text="取消修改", command=self.cancel_edit, state='disabled')
-        self.cancel_btn.grid(row=0, column=4, sticky='we', padx=2)
+        self.cancel_btn.grid(row=0, column=5, sticky='we', padx=2)
 
         # 筛选（两行布局，确保窄窗口也能完整显示所有控件）
         filter_frame = ttk.Frame(self.content)
@@ -4876,6 +4877,116 @@ class InvoiceTab(ScrollableTab):
             self.img_label_var.set(display)
             # 重新上传附件后，清空所有已识别字段
             self._reset_ocr_fields()
+
+    def merge_two_pages(self):
+        """合并两页图片或PDF为一张长图，作为发票附件"""
+        # 选择第一个文件
+        path1 = filedialog.askopenfilename(title="选择第一页（图片或PDF）",
+                                            filetypes=[("发票文件", "*.jpg *.jpeg *.png *.bmp *.gif *.webp *.pdf"),
+                                                       ("图片文件", "*.jpg *.jpeg *.png *.bmp *.gif *.webp"),
+                                                       ("PDF文件", "*.pdf"),
+                                                       ("所有文件", "*.*")])
+        if not path1:
+            return
+        
+        # 选择第二个文件
+        path2 = filedialog.askopenfilename(title="选择第二页（图片或PDF）",
+                                            filetypes=[("发票文件", "*.jpg *.jpeg *.png *.bmp *.gif *.webp *.pdf"),
+                                                       ("图片文件", "*.jpg *.jpeg *.png *.bmp *.gif *.webp"),
+                                                       ("PDF文件", "*.pdf"),
+                                                       ("所有文件", "*.*")])
+        if not path2:
+            return
+        
+        try:
+            # 转换第一个文件为图片
+            img1 = self._load_file_as_image(path1)
+            if img1 is None:
+                messagebox.showerror("错误", f"无法加载第一页: {os.path.basename(path1)}")
+                return
+            
+            # 转换第二个文件为图片
+            img2 = self._load_file_as_image(path2)
+            if img2 is None:
+                messagebox.showerror("错误", f"无法加载第二页: {os.path.basename(path2)}")
+                img1.close()
+                return
+            
+            # 确保都是RGB模式
+            if img1.mode != 'RGB':
+                img1 = img1.convert('RGB')
+            if img2.mode != 'RGB':
+                img2 = img2.convert('RGB')
+            
+            # 计算合并后的尺寸（宽度取最大值，高度相加）
+            max_width = max(img1.size[0], img2.size[0])
+            total_height = img1.size[1] + img2.size[1]
+            
+            # 限制最大高度，避免图片过长
+            max_total_height = 20000
+            if total_height > max_total_height:
+                scale = max_total_height / total_height
+                new_w1 = int(img1.size[0] * scale)
+                new_h1 = int(img1.size[1] * scale)
+                new_w2 = int(img2.size[0] * scale)
+                new_h2 = int(img2.size[1] * scale)
+                img1 = img1.resize((new_w1, new_h1), Image.LANCZOS)
+                img2 = img2.resize((new_w2, new_h2), Image.LANCZOS)
+                max_width = max(img1.size[0], img2.size[0])
+                total_height = img1.size[1] + img2.size[1]
+            
+            # 创建合并后的长图（白色背景）
+            merged = Image.new('RGB', (max_width, total_height), (255, 255, 255))
+            
+            # 第一页居中放置在顶部
+            x1 = (max_width - img1.size[0]) // 2
+            merged.paste(img1, (x1, 0))
+            
+            # 第二页居中放置在底部
+            x2 = (max_width - img2.size[0]) // 2
+            merged.paste(img2, (x2, img1.size[1]))
+            
+            # 释放原始图片
+            img1.close()
+            img2.close()
+            
+            # 保存合并后的图片到临时目录
+            import tempfile
+            tmp_dir = tempfile.gettempdir()
+            tmp_path = os.path.join(tmp_dir, f"merged_invoice_{os.getpid()}_{int(time.time()*1000)}.jpg")
+            merged.save(tmp_path, 'JPEG', quality=92)
+            merged.close()
+            
+            # 设置为当前附件
+            self.image_file = tmp_path
+            full_name = "合并两页.jpg"
+            self._full_img_name = full_name
+            self.img_label_var.set(full_name)
+            
+            # 清空已识别字段
+            self._reset_ocr_fields()
+            
+            self.app.set_status("已合并两页为一张图片，点击「识别发票号」开始识别")
+            messagebox.showinfo("合并成功", f"已成功合并两页为一张图片！\n\n第一页: {os.path.basename(path1)}\n第二页: {os.path.basename(path2)}\n\n请点击「识别发票号」开始识别")
+            
+        except Exception as e:
+            messagebox.showerror("错误", f"合并失败: {e}")
+
+    def _load_file_as_image(self, file_path):
+        """加载文件为PIL Image，支持图片和PDF，失败返回None"""
+        try:
+            if file_path.lower().endswith('.pdf'):
+                # PDF转图片（第一页）
+                return pdf_to_image(file_path, dpi=150)
+            else:
+                # 直接打开图片
+                img = Image.open(file_path)
+                if img.mode != 'RGB':
+                    img = img.convert('RGB')
+                return img
+        except Exception as e:
+            print(f"加载文件失败: {e}")
+            return None
 
     def _show_img_tooltip(self, event):
         """显示附件完整文件名tooltip"""
