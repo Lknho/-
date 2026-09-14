@@ -14150,23 +14150,37 @@ if __name__ == '__main__':
         except Exception:
             pass
 
-    # === 启动界面（固定深色主题，避免白变黑，尽快显示） ===
-    if _splash_is_dark:
+    # === 启动界面（先读取主题设置，根据当前主题创建对应颜色，避免颜色变化） ===
+    # 先快速读取数据库中的主题设置（不调用完整init_db，只读取主题）
+    _splash_theme = 'dark'  # 默认深色
+    try:
+        import sqlite3 as _sql
+        _db_path = os.path.join(get_base_dir(), 'finance.db')
+        if os.path.exists(_db_path):
+            _conn = _sql.connect(_db_path)
+            _row = _conn.execute("SELECT value FROM settings WHERE key='theme'").fetchone()
+            if _row and _row[0]:
+                _splash_theme = _row[0]
+            _conn.close()
+    except Exception:
+        pass
+
+    # 根据当前主题设置启动界面颜色（与软件主题一致，避免颜色变化）
+    if _splash_theme == 'dark':
         _sp_bg = '#0A0A0B'
         _sp_title_fg = '#FFFFFF'
-        _sp_sub_fg = '#6E6E73'
+        _sp_sub_fg = '#8E8E93'
         _sp_trough = '#1C1C1E'
         _sp_accent = '#3B82F6'
         _sp_version_fg = '#48484A'
     else:
-        _sp_bg = '#E6E7E8'
+        _sp_bg = '#F5F5F7'
         _sp_title_fg = '#1D1D1F'
         _sp_sub_fg = '#6E6E73'
         _sp_trough = '#D1D1D6'
         _sp_accent = '#007AFF'
         _sp_version_fg = '#A1A1A6'
 
-    # === 启动界面（优化版：尽快显示，进度条平滑动画，后台分步初始化） ===
     splash = tk.Tk()
     splash.withdraw()
     splash.overrideredirect(True)
@@ -14177,19 +14191,6 @@ if __name__ == '__main__':
     x = (screen_w - splash_width) // 2
     y = (screen_h - splash_height) // 2
     splash.geometry(f"{splash_width}x{splash_height}+{x}+{y}")
-    _sp_bg = '#E6E7E8'  # 默认浅色背景
-    _sp_title_fg = '#1D1D1F'
-    _sp_sub_fg = '#6E6E73'
-    _sp_trough = '#D1D1D6'
-    _sp_accent = '#007AFF'
-    _sp_version_fg = '#A1A1A6'
-    # 固定深色主题，避免白变黑
-    _sp_bg = '#0A0A0B'
-    _sp_title_fg = '#FFFFFF'
-    _sp_sub_fg = '#8E8E93'
-    _sp_trough = '#1C1C1E'
-    _sp_accent = '#3B82F6'
-    _sp_version_fg = '#48484A'
     splash.configure(bg=_sp_bg)
     splash.attributes('-topmost', True)
     splash.attributes('-alpha', 0.0)
