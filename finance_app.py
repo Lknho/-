@@ -7595,8 +7595,8 @@ class ImageViewer(tk.Toplevel):
         ttk.Button(ctrl_row1, text="↺ 左旋90°", command=lambda: self._rotate(-90)).pack(side='left', padx=4)
         ttk.Button(ctrl_row1, text="↻ 右旋90°", command=lambda: self._rotate(90)).pack(side='left', padx=4)
         ttk.Separator(ctrl_row1, orient='vertical').pack(side='left', fill='y', padx=4)
-        ttk.Button(ctrl_row1, text="放大", command=lambda: self._zoom(1.2)).pack(side='left', padx=4)
-        ttk.Button(ctrl_row1, text="缩小", command=lambda: self._zoom(0.8)).pack(side='left', padx=4)
+        ttk.Button(ctrl_row1, text="放大 +10%", command=lambda: self._zoom(1.1)).pack(side='left', padx=4)
+        ttk.Button(ctrl_row1, text="缩小 -10%", command=lambda: self._zoom(0.9)).pack(side='left', padx=4)
         ttk.Button(ctrl_row1, text="适应窗口", command=lambda: self._fit()).pack(side='left', padx=4)
         # 第二行：关闭按钮（右对齐）
         ctrl_row2 = ttk.Frame(ctrl)
@@ -7619,28 +7619,29 @@ class ImageViewer(tk.Toplevel):
         sb_x.pack(side='bottom', fill='x')
         self.canvas.configure(yscrollcommand=sb_y.set, xscrollcommand=sb_x.set)
 
-        # 鼠标滚轮快捷键（默认Alt+滚轮水平滚动，因为Shift+滚轮会被Windows鼠标驱动拦截）
-        _zoom_mod = get_setting('shortcut_zoom', 'Ctrl')
-        _hscroll_mod = get_setting('shortcut_hscroll', 'Alt')
-        _mod_state = {'Ctrl': 0x0004, 'Shift': 0x0001, 'Alt': 0x00020000}
-        _zoom_state = _mod_state.get(_zoom_mod, 0x0004)
-        _hscroll_state = _mod_state.get(_hscroll_mod, 0x00020000)
+        # 鼠标滚轮快捷键：Ctrl+滚轮缩放（直接硬编码，确保功能可用），Alt+滚轮水平滚动，默认垂直滚动
+        # Windows滚轮事件：event.state 位掩码，Ctrl=0x0004, Shift=0x0001, Alt=0x00020000
+        CTRL_STATE = 0x0004
+        ALT_STATE = 0x00020000
 
         def _on_wheel(event):
             st = event.state
-            has_zoom = (_zoom_mod != '无') and bool(st & _zoom_state)
-            has_hscroll = (_hscroll_mod != '无') and bool(st & _hscroll_state)
-            if has_zoom:
+            has_ctrl = bool(st & CTRL_STATE)
+            has_alt = bool(st & ALT_STATE)
+            if has_ctrl:
+                # Ctrl+滚轮：缩放（每次8%，更精细）
                 if event.delta > 0:
-                    self._zoom(1.15)
+                    self._zoom(1.08)
                 else:
-                    self._zoom(0.87)
-            elif has_hscroll:
+                    self._zoom(0.92)
+            elif has_alt:
+                # Alt+滚轮：水平滚动
                 if event.delta > 0:
                     self.canvas.xview_scroll(-10, 'units')
                 else:
                     self.canvas.xview_scroll(10, 'units')
             else:
+                # 默认：垂直滚动
                 if event.delta > 0:
                     self.canvas.yview_scroll(-5, 'units')
                 else:
@@ -7649,6 +7650,8 @@ class ImageViewer(tk.Toplevel):
 
         # bind_all 确保全窗口任何控件都能触发滚轮事件
         self.bind_all('<MouseWheel>', _on_wheel)
+        # 同时绑定到canvas，确保鼠标在图片上时也能触发
+        self.canvas.bind('<MouseWheel>', _on_wheel)
 
         # 左键按住拖动平移图片（增量方式，最直接可靠）
         self._pan_dx = 0
