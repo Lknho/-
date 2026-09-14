@@ -6436,10 +6436,21 @@ class InvoiceTab(ScrollableTab):
                             ws.row_dimensions[idx].height = max(ROW_H, new_h * 0.8)
                             img_count += 1
                             ws.cell(row=idx, column=NCOLS, value='').border = THIN_BORDER
+                            # 释放图片内存，避免循环中内存累积
+                            resized.close()
+                            pil_img.close()
                         else:
                             ws.cell(row=idx, column=NCOLS, value='图片加载失败').alignment = CENTER
                     except Exception as ex:
                         ws.cell(row=idx, column=NCOLS, value='图片加载失败').alignment = CENTER
+                        # 异常时也释放图片内存
+                        try:
+                            if 'resized' in dir() and resized:
+                                resized.close()
+                            if 'pil_img' in dir() and pil_img:
+                                pil_img.close()
+                        except Exception:
+                            pass
                 else:
                     ws.cell(row=idx, column=NCOLS, value='文件缺失').alignment = CENTER
             else:
@@ -13603,10 +13614,17 @@ class BatchInvoiceTab(ScrollableTab):
         """打开完整标注图查看"""
         try:
             img = Image.open(path)
+            # 确保RGB模式
+            if img.mode != 'RGB':
+                new_img = img.convert('RGB')
+                img.close()
+                img = new_img
             viewer = tk.Toplevel(self)
             viewer.title(os.path.basename(path))
             canvas = tk.Canvas(viewer, bg='#000')
             canvas.pack(fill='both', expand=True)
+            # 保存图片引用到窗口，窗口关闭时释放
+            viewer._original_img = img
             # 自适应窗口
             def fit_img(event=None):
                 w, h = viewer.winfo_width(), viewer.winfo_height()
@@ -13619,10 +13637,25 @@ class BatchInvoiceTab(ScrollableTab):
                 canvas.delete('all')
                 canvas.create_image(w // 2, h // 2, image=photo)
                 canvas._photo = photo
+                resized.close()  # 释放临时图片
             viewer.bind('<Configure>', fit_img)
             viewer.geometry(f"{min(img.width, 1000)}x{min(img.height, 800)}")
+            # 窗口关闭时释放图片内存
+            def _on_close():
+                try:
+                    if hasattr(viewer, '_original_img') and viewer._original_img:
+                        viewer._original_img.close()
+                except Exception:
+                    pass
+                viewer.destroy()
+            viewer.protocol("WM_DELETE_WINDOW", _on_close)
         except Exception as e:
             messagebox.showerror("错误", f"打开图片失败: {e}")
+            try:
+                if 'img' in dir() and img:
+                    img.close()
+            except Exception:
+                pass
 
 
 
