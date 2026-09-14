@@ -14150,12 +14150,7 @@ if __name__ == '__main__':
         except Exception:
             pass
 
-    # === 启动界面（尽快显示，init_db延后到启动界面显示后） ===
-    # 先创建一个临时的Tk来获取屏幕尺寸（不调用init_db，尽快显示）
-    _temp_root = tk.Tk()
-    _temp_root.withdraw()
-    _splash_is_dark = False  # 默认浅色，init_db后再更新
-    _temp_root.destroy()
+    # === 启动界面（固定深色主题，避免白变黑，尽快显示） ===
     if _splash_is_dark:
         _sp_bg = '#0A0A0B'
         _sp_title_fg = '#FFFFFF'
@@ -14188,6 +14183,13 @@ if __name__ == '__main__':
     _sp_trough = '#D1D1D6'
     _sp_accent = '#007AFF'
     _sp_version_fg = '#A1A1A6'
+    # 固定深色主题，避免白变黑
+    _sp_bg = '#0A0A0B'
+    _sp_title_fg = '#FFFFFF'
+    _sp_sub_fg = '#8E8E93'
+    _sp_trough = '#1C1C1E'
+    _sp_accent = '#3B82F6'
+    _sp_version_fg = '#48484A'
     splash.configure(bg=_sp_bg)
     splash.attributes('-topmost', True)
     splash.attributes('-alpha', 0.0)
@@ -14249,40 +14251,10 @@ if __name__ == '__main__':
     def _do_init():
         """后台分步初始化"""
         try:
-            # 步骤1：初始化数据库和主题
+            # 步骤1：初始化数据库
             _update_status("正在初始化数据库...")
             init_db()
-            # 更新启动界面主题颜色
-            _splash_is_dark = is_dark_theme()
-            if _splash_is_dark:
-                _new_bg = '#0A0A0B'
-                _new_title_fg = '#FFFFFF'
-                _new_sub_fg = '#6E6E73'
-                _new_trough = '#1C1C1E'
-                _new_accent = '#3B82F6'
-                _new_version_fg = '#48484A'
-            else:
-                _new_bg = '#E6E7E8'
-                _new_title_fg = '#1D1D1F'
-                _new_sub_fg = '#6E6E73'
-                _new_trough = '#D1D1D6'
-                _new_accent = '#007AFF'
-                _new_version_fg = '#A1A1A6'
-            try:
-                splash.configure(bg=_new_bg)
-                splash_frame.configure(bg=_new_bg)
-                for child in splash_frame.winfo_children():
-                    try:
-                        child.configure(bg=_new_bg)
-                    except Exception:
-                        pass
-                progress_style.configure('Splash.Horizontal.TProgressbar',
-                                          troughcolor=_new_trough, background=_new_accent,
-                                          bordercolor=_new_trough, lightcolor=_new_accent,
-                                          darkcolor=_new_accent, thickness=6)
-            except Exception:
-                pass
-            splash.after(50, _step2)
+            splash.after(30, _step2)
         except Exception as e:
             _init_state['error'] = e
             _init_state['init_done'] = True
@@ -14295,7 +14267,7 @@ if __name__ == '__main__':
             log_info('程序启动，日志系统初始化完成')
         except Exception as _le:
             print(f'日志初始化失败: {_le}')
-        splash.after(50, _step3)
+        splash.after(20, _step3)
 
     def _step3():
         """步骤3：创建主界面（这一步最耗时）"""
@@ -14312,7 +14284,7 @@ if __name__ == '__main__':
             _init_state['error'] = e
             _init_state['init_done'] = True
             return
-        splash.after(50, _step4)
+        splash.after(20, _step4)
 
     def _step4():
         """步骤4：加载业务数据"""
@@ -14323,7 +14295,7 @@ if __name__ == '__main__':
                 app.update_idletasks()
         except Exception:
             pass
-        splash.after(50, _step5)
+        splash.after(20, _step5)
 
     def _step5():
         """步骤5：准备运行环境"""
@@ -14333,15 +14305,15 @@ if __name__ == '__main__':
             pass
         _init_state['init_done'] = True
 
-    # 启动进度条平滑动画（每25ms增加0.8%，大约3秒走完）
+    # 启动进度条平滑动画（每20ms增加1.5%，大约1.3秒走完）
     def _progress_animation():
         if _init_state['progress'] < 95:
-            _init_state['progress'] += 0.8
+            _init_state['progress'] += 1.5
             try:
                 progress['value'] = _init_state['progress']
             except Exception:
                 pass
-            splash.after(25, _progress_animation)
+            splash.after(20, _progress_animation)
         elif not _init_state['init_done']:
             # 进度到95%但初始化没完成，等待
             splash.after(50, _progress_animation)
@@ -14408,9 +14380,8 @@ if __name__ == '__main__':
             except Exception:
                 pass
 
-    # 启动初始化（延迟100ms让启动界面先显示出来）
-    splash.after(100, _do_init)
-    # 启动进度条动画
-    splash.after(100, _progress_animation)
+    # 立即启动初始化和进度条动画
+    splash.after(20, _do_init)
+    splash.after(20, _progress_animation)
     # 进入启动界面的事件循环
     splash.mainloop()
