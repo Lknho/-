@@ -14150,11 +14150,12 @@ if __name__ == '__main__':
         except Exception:
             pass
 
-    # === 先初始化数据库（读取主题设置需要） ===
-    init_db()
-
-    # 根据主题设置确定启动界面颜色
-    _splash_is_dark = is_dark_theme()
+    # === 启动界面（尽快显示，init_db延后到启动界面显示后） ===
+    # 先创建一个临时的Tk来获取屏幕尺寸（不调用init_db，尽快显示）
+    _temp_root = tk.Tk()
+    _temp_root.withdraw()
+    _splash_is_dark = False  # 默认浅色，init_db后再更新
+    _temp_root.destroy()
     if _splash_is_dark:
         _sp_bg = '#0A0A0B'
         _sp_title_fg = '#FFFFFF'
@@ -14170,9 +14171,9 @@ if __name__ == '__main__':
         _sp_accent = '#007AFF'
         _sp_version_fg = '#A1A1A6'
 
-    # === 启动界面 ===
+    # === 启动界面（优化版：尽快显示，进度条平滑动画，后台分步初始化） ===
     splash = tk.Tk()
-    splash.withdraw()  # 立即隐藏窗口，这是避免闪白的关键
+    splash.withdraw()
     splash.overrideredirect(True)
     splash_width = 460
     splash_height = 280
@@ -14181,9 +14182,15 @@ if __name__ == '__main__':
     x = (screen_w - splash_width) // 2
     y = (screen_h - splash_height) // 2
     splash.geometry(f"{splash_width}x{splash_height}+{x}+{y}")
+    _sp_bg = '#E6E7E8'  # 默认浅色背景
+    _sp_title_fg = '#1D1D1F'
+    _sp_sub_fg = '#6E6E73'
+    _sp_trough = '#D1D1D6'
+    _sp_accent = '#007AFF'
+    _sp_version_fg = '#A1A1A6'
     splash.configure(bg=_sp_bg)
     splash.attributes('-topmost', True)
-    splash.attributes('-alpha', 0.0)  # 完全透明，deiconify后不会闪白
+    splash.attributes('-alpha', 0.0)
 
     # 启动界面内容
     splash_frame = tk.Frame(splash, bg=_sp_bg, width=splash_width, height=splash_height)
@@ -14214,101 +14221,196 @@ if __name__ == '__main__':
     tk.Label(splash_frame, text="v1.0", font=('微软雅黑', 8),
              bg=_sp_bg, fg=_sp_version_fg).pack(side='bottom', pady=10)
 
-    # 所有控件创建完成后，先deiconify（此时已完全透明，不会闪白），再淡入
+    # 立即显示启动界面（淡入）
     splash.update_idletasks()
     splash.update()
-    splash.deiconify()  # 显示窗口，此时-alpha=0.0完全透明
+    splash.deiconify()
     splash.update_idletasks()
     splash.update()
-    # 淡入效果：从0.1逐步增加到1.0
     for _alpha in [i / 10.0 for i in range(1, 11)]:
         splash.attributes('-alpha', _alpha)
         splash.update_idletasks()
         splash.update()
 
-    def update_splash(val, text):
-        progress['value'] = val
-        status_label.config(text=text)
-        splash.update_idletasks()
-        splash.update()
+    # 初始化状态变量
+    _init_state = {
+        'progress': 0,
+        'init_done': False,
+        'app': None,
+        'error': None
+    }
 
-    # 初始化步骤（手动刷新，不用mainloop避免事件循环冲突）
-    update_splash(10, "正在初始化...")
-
-    update_splash(15, "正在初始化日志系统...")
-    try:
-        LogManager.init()
-        log_info('程序启动，日志系统初始化完成')
-    except Exception as _le:
-        print(f'日志初始化失败: {_le}')
-
-    update_splash(35, "正在加载界面组件...")
-    app = FinanceApp()
-    app.withdraw()
-    try:
-        app.attributes('-alpha', 0.0)  # 完全透明，避免创建时闪白色
-    except Exception:
-        pass
-
-    update_splash(65, "正在加载业务数据...")
-    app.update_idletasks()
-
-    update_splash(90, "正在准备运行环境...")
-    # 短暂停留让用户看到完成状态
-    for _ in range(15):
-        splash.update()
-        splash.after(30)
-        splash.update()
-
-    update_splash(100, "启动完成")
-    splash.update()
-    splash.after(200)
-    splash.update()
-
-    # 确保启动界面完全关闭后再显示主窗口
-    try:
-        splash.update_idletasks()
-        splash.update()
-        splash.destroy()
-    except Exception:
-        pass
-    # 等待一下，确保启动界面完全销毁
-    try:
-        app.update_idletasks()
-        app.update()
-    except Exception:
-        pass
-    # 恢复默认root窗口（splash作为第一个Tk曾是默认root，销毁后需指定app为默认root）
-    try:
-        tk._default_root = app
-    except Exception:
-        pass
-
-    # 确保主窗口是完全透明的，然后再显示
-    try:
-        app.attributes('-alpha', 0.0)
-    except Exception:
-        pass
-    app.deiconify()
-    app.title("财务管理系统")
-    app.geometry("1280x820")
-    app.minsize(1150, 760)
-    app.lift()
-    app.focus_force()
-    # 主窗口淡入显示，避免闪白色
-    app.update_idletasks()
-    app.update()
-    for _alpha in [i / 10.0 for i in range(1, 11)]:
+    def _update_status(text):
         try:
-            app.attributes('-alpha', _alpha)
-            app.update_idletasks()
-            app.update()
-        except Exception:
-            break
-    try:
-        app.mainloop()
-    finally:
-        try:
-            LogManager.close()
+            status_label.config(text=text)
         except Exception:
             pass
+
+    def _do_init():
+        """后台分步初始化"""
+        try:
+            # 步骤1：初始化数据库和主题
+            _update_status("正在初始化数据库...")
+            init_db()
+            # 更新启动界面主题颜色
+            _splash_is_dark = is_dark_theme()
+            if _splash_is_dark:
+                _new_bg = '#0A0A0B'
+                _new_title_fg = '#FFFFFF'
+                _new_sub_fg = '#6E6E73'
+                _new_trough = '#1C1C1E'
+                _new_accent = '#3B82F6'
+                _new_version_fg = '#48484A'
+            else:
+                _new_bg = '#E6E7E8'
+                _new_title_fg = '#1D1D1F'
+                _new_sub_fg = '#6E6E73'
+                _new_trough = '#D1D1D6'
+                _new_accent = '#007AFF'
+                _new_version_fg = '#A1A1A6'
+            try:
+                splash.configure(bg=_new_bg)
+                splash_frame.configure(bg=_new_bg)
+                for child in splash_frame.winfo_children():
+                    try:
+                        child.configure(bg=_new_bg)
+                    except Exception:
+                        pass
+                progress_style.configure('Splash.Horizontal.TProgressbar',
+                                          troughcolor=_new_trough, background=_new_accent,
+                                          bordercolor=_new_trough, lightcolor=_new_accent,
+                                          darkcolor=_new_accent, thickness=6)
+            except Exception:
+                pass
+            splash.after(50, _step2)
+        except Exception as e:
+            _init_state['error'] = e
+            _init_state['init_done'] = True
+
+    def _step2():
+        """步骤2：初始化日志系统"""
+        try:
+            _update_status("正在初始化日志系统...")
+            LogManager.init()
+            log_info('程序启动，日志系统初始化完成')
+        except Exception as _le:
+            print(f'日志初始化失败: {_le}')
+        splash.after(50, _step3)
+
+    def _step3():
+        """步骤3：创建主界面（这一步最耗时）"""
+        try:
+            _update_status("正在加载界面组件...")
+            app = FinanceApp()
+            app.withdraw()
+            try:
+                app.attributes('-alpha', 0.0)
+            except Exception:
+                pass
+            _init_state['app'] = app
+        except Exception as e:
+            _init_state['error'] = e
+            _init_state['init_done'] = True
+            return
+        splash.after(50, _step4)
+
+    def _step4():
+        """步骤4：加载业务数据"""
+        try:
+            _update_status("正在加载业务数据...")
+            app = _init_state['app']
+            if app:
+                app.update_idletasks()
+        except Exception:
+            pass
+        splash.after(50, _step5)
+
+    def _step5():
+        """步骤5：准备运行环境"""
+        try:
+            _update_status("正在准备运行环境...")
+        except Exception:
+            pass
+        _init_state['init_done'] = True
+
+    # 启动进度条平滑动画（每25ms增加0.8%，大约3秒走完）
+    def _progress_animation():
+        if _init_state['progress'] < 95:
+            _init_state['progress'] += 0.8
+            try:
+                progress['value'] = _init_state['progress']
+            except Exception:
+                pass
+            splash.after(25, _progress_animation)
+        elif not _init_state['init_done']:
+            # 进度到95%但初始化没完成，等待
+            splash.after(50, _progress_animation)
+        else:
+            # 初始化完成，进度走到100%
+            _init_state['progress'] = 100
+            try:
+                progress['value'] = 100
+                _update_status("启动完成")
+            except Exception:
+                pass
+            splash.after(300, _show_main_window)
+
+    def _show_main_window():
+        """显示主窗口"""
+        app = _init_state['app']
+        if app is None:
+            # 初始化失败，显示错误
+            if _init_state['error']:
+                messagebox.showerror("启动失败", f"程序启动失败: {_init_state['error']}")
+            try:
+                splash.destroy()
+            except Exception:
+                pass
+            return
+
+        # 销毁启动界面
+        try:
+            splash.destroy()
+        except Exception:
+            pass
+
+        # 恢复默认root窗口
+        try:
+            tk._default_root = app
+        except Exception:
+            pass
+
+        # 显示主窗口（淡入）
+        try:
+            app.attributes('-alpha', 0.0)
+        except Exception:
+            pass
+        app.deiconify()
+        app.title("财务管理系统")
+        app.geometry("1280x820")
+        app.minsize(1150, 760)
+        app.lift()
+        app.focus_force()
+        app.update_idletasks()
+        app.update()
+        for _alpha in [i / 10.0 for i in range(1, 11)]:
+            try:
+                app.attributes('-alpha', _alpha)
+                app.update_idletasks()
+                app.update()
+            except Exception:
+                break
+        try:
+            app.mainloop()
+        finally:
+            try:
+                LogManager.close()
+            except Exception:
+                pass
+
+    # 启动初始化（延迟100ms让启动界面先显示出来）
+    splash.after(100, _do_init)
+    # 启动进度条动画
+    splash.after(100, _progress_animation)
+    # 进入启动界面的事件循环
+    splash.mainloop()
