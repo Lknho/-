@@ -14224,16 +14224,13 @@ if __name__ == '__main__':
     tk.Label(splash_frame, text="v1.0", font=('微软雅黑', 8),
              bg=_sp_bg, fg=_sp_version_fg).pack(side='bottom', pady=10)
 
-    # 立即显示启动界面（淡入）
+    # 立即显示启动界面（去掉淡入，直接显示，减少延迟）
+    splash.attributes('-alpha', 1.0)
     splash.update_idletasks()
     splash.update()
     splash.deiconify()
     splash.update_idletasks()
     splash.update()
-    for _alpha in [i / 10.0 for i in range(1, 11)]:
-        splash.attributes('-alpha', _alpha)
-        splash.update_idletasks()
-        splash.update()
 
     # 初始化状态变量
     _init_state = {
@@ -14255,7 +14252,7 @@ if __name__ == '__main__':
             # 步骤1：初始化数据库
             _update_status("正在初始化数据库...")
             init_db()
-            splash.after(30, _step2)
+            splash.after(10, _step2)
         except Exception as e:
             _init_state['error'] = e
             _init_state['init_done'] = True
@@ -14268,7 +14265,7 @@ if __name__ == '__main__':
             log_info('程序启动，日志系统初始化完成')
         except Exception as _le:
             print(f'日志初始化失败: {_le}')
-        splash.after(20, _step3)
+        splash.after(10, _step3)
 
     def _step3():
         """步骤3：创建主界面（这一步最耗时）"""
@@ -14285,7 +14282,7 @@ if __name__ == '__main__':
             _init_state['error'] = e
             _init_state['init_done'] = True
             return
-        splash.after(20, _step4)
+        splash.after(10, _step4)
 
     def _step4():
         """步骤4：加载业务数据"""
@@ -14296,7 +14293,7 @@ if __name__ == '__main__':
                 app.update_idletasks()
         except Exception:
             pass
-        splash.after(20, _step5)
+        splash.after(10, _step5)
 
     def _step5():
         """步骤5：准备运行环境"""
@@ -14306,27 +14303,27 @@ if __name__ == '__main__':
             pass
         _init_state['init_done'] = True
 
-    # 启动进度条平滑动画（每20ms增加1.5%，大约1.3秒走完）
+    # 启动进度条平滑动画（每15ms增加2%，大约0.7秒走完）
     def _progress_animation():
         if _init_state['progress'] < 95:
-            _init_state['progress'] += 1.5
+            _init_state['progress'] += 2
             try:
                 progress['value'] = _init_state['progress']
             except Exception:
                 pass
-            splash.after(20, _progress_animation)
+            splash.after(15, _progress_animation)
         elif not _init_state['init_done']:
-            # 进度到95%但初始化没完成，等待
-            splash.after(50, _progress_animation)
+            # 进度到95%但初始化没完成，等待（每30ms检查一次）
+            splash.after(30, _progress_animation)
         else:
-            # 初始化完成，进度走到100%
+            # 初始化完成，进度走到100%，立即显示主界面
             _init_state['progress'] = 100
             try:
                 progress['value'] = 100
                 _update_status("启动完成")
             except Exception:
                 pass
-            splash.after(300, _show_main_window)
+            splash.after(50, _show_main_window)
 
     def _show_main_window():
         """显示主窗口"""
@@ -14382,7 +14379,7 @@ if __name__ == '__main__':
                 pass
 
     # 立即启动初始化和进度条动画
-    splash.after(20, _do_init)
-    splash.after(20, _progress_animation)
+    splash.after(10, _do_init)
+    splash.after(10, _progress_animation)
     # 进入启动界面的事件循环
     splash.mainloop()
