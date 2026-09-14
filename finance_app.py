@@ -4146,6 +4146,10 @@ class InvoiceTab(ScrollableTab):
                 self._draw_preview_placeholder("无发票图片")
                 return
             img = None
+            # 显示加载中提示
+            self._draw_preview_placeholder("图片加载中...")
+            self.preview_canvas.update()
+            
             if str(full).lower().endswith('.pdf'):
                 img = pdf_to_image(full, dpi=150)
             else:
@@ -4155,6 +4159,21 @@ class InvoiceTab(ScrollableTab):
             if img is None:
                 self._draw_preview_placeholder("无法加载图片")
                 return
+            
+            # 大图片压缩：超过最大尺寸时先压缩，避免内存溢出和渲染卡顿
+            # 合并的多页发票可能非常大（高度几万像素），直接加载会导致无响应
+            MAX_PREVIEW_SIZE = 8000  # 预览图片最大边尺寸
+            ow, oh = img.size
+            if max(ow, oh) > MAX_PREVIEW_SIZE:
+                scale = MAX_PREVIEW_SIZE / max(ow, oh)
+                new_w = int(ow * scale)
+                new_h = int(oh * scale)
+                try:
+                    img = img.resize((new_w, new_h), Image.LANCZOS)
+                except Exception:
+                    # 如果压缩失败，尝试用更高效的方式
+                    img.thumbnail((new_w, new_h), Image.LANCZOS)
+            
             # 释放旧图片内存，避免频繁切换发票时内存泄露
             if self._preview_orig_img is not None:
                 try:
@@ -4198,9 +4217,10 @@ class InvoiceTab(ScrollableTab):
             ow, oh = self._preview_orig_img.size
             iw = max(1, int(ow * self._preview_scale))
             ih = max(1, int(oh * self._preview_scale))
-            # 超大图限制渲染尺寸防止卡顿（超过4000px时降采样显示）
+            # 超大图限制渲染尺寸防止卡顿（超过6000px时降采样显示）
+            # 由于加载时已经压缩到8000px，这里再限制到6000px确保流畅
             disp_iw, disp_ih = iw, ih
-            max_render = 4000
+            max_render = 6000
             if max(disp_iw, disp_ih) > max_render:
                 r = max_render / max(disp_iw, disp_ih)
                 disp_iw, disp_ih = int(disp_iw * r), int(disp_ih * r)
