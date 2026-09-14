@@ -449,6 +449,27 @@ def log_status(msg):
 
 
 
+def get_pdf_page_count(pdf_path):
+    """获取PDF页数，失败返回0"""
+    try:
+        import fitz
+        doc = fitz.open(pdf_path)
+        count = len(doc)
+        doc.close()
+        return count
+    except Exception as e:
+        print(f"获取PDF页数失败(PyMuPDF): {e}")
+    
+    try:
+        from pdf2image import pdfinfo_from_path
+        info = pdfinfo_from_path(pdf_path)
+        return info.get('Pages', 0)
+    except Exception as e:
+        print(f"获取PDF页数失败(pdf2image): {e}")
+    
+    return 0
+
+
 def pdf_to_image(pdf_path, page_num=0, dpi=150):
     """将PDF指定页转为PIL Image，失败返回None"""
     # 方法1：使用PyMuPDF (fitz)
@@ -3770,7 +3791,7 @@ class InvoiceTab(ScrollableTab):
         filter_row1.pack(fill='x', pady=2)
         ttk.Label(filter_row1, text="状态:").pack(side='left', padx=4)
         self.filter_status = tk.StringVar(value='全部')
-        ttk.Combobox(filter_row1, textvariable=self.filter_status, values=['全部', '未报销', '已报销', '待完善'],
+        ttk.Combobox(filter_row1, textvariable=self.filter_status, values=['全部', '未报销', '已报销', '待完善', '合并发票'],
                      width=8, state='readonly').pack(side='left', padx=4)
         ttk.Label(filter_row1, text="类型:").pack(side='left', padx=4)
         self.filter_type = tk.StringVar(value='全部')
@@ -3949,6 +3970,8 @@ class InvoiceTab(ScrollableTab):
             sql += " AND i.status=1 AND COALESCE(i.batch_pending,0)=0"
         elif self.filter_status.get() == '待完善':
             sql += " AND COALESCE(i.batch_pending,0)=1"
+        elif self.filter_status.get() == '合并发票':
+            sql += " AND i.remark LIKE '%[合并发票]%'"
         if self.filter_type.get() and self.filter_type.get() != '全部':
             sql += " AND i.type=?"
             params.append(self.filter_type.get())
@@ -5031,7 +5054,27 @@ class InvoiceTab(ScrollableTab):
             merged.save(tmp_path, 'JPEG', quality=92)
             merged.close()
             
-            # 设置为当前附件
+            # 保存合并后的图片到发票目录
+            import shutil
+            img_filename = f"merged_{os.getpid()}_{int(time.time()*1000)}.jpg"
+            img_save_path = os.path.join(INVOICE_DIR, img_filename)
+            shutil.copy2(tmp_path, img_save_path)
+            
+            # 插入到数据库，标记为待完善(batch_pending=1)和合并发票(remark标记)
+            conn = get_db()
+            try:
+                merge_remark = f"[合并发票] {len(page_images)}页合并"
+                conn.execute("""INSERT INTO invoices(invoice_number, type, invoice_date, reimburser_id, amount,
+                              purpose, voucher_number, bank_account_id, image_path, status, created_at, seller, remark, batch_pending)
+                              VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1)""",
+                             ('', '发票', datetime.now().strftime('%Y-%m-%d'), None, 0,
+                              '', None, None, img_filename,
+                              0, datetime.now().strftime('%Y-%m-%d %H:%M:%S'), '', merge_remark))
+                conn.commit()
+            finally:
+                conn.close()
+            
+            # 设置为当前附件（方便用户继续编辑）
             self.image_file = tmp_path
             full_name = "合并为一页.jpg"
             self._full_img_name = full_name
@@ -5040,8 +5083,12 @@ class InvoiceTab(ScrollableTab):
             # 清空已识别字段
             self._reset_ocr_fields()
             
-            self.app.set_status(f"已合并 {len(page_images)} 页为一张图片，点击「识别发票号」开始识别")
-            messagebox.showinfo("合并成功", f"已成功合并为一张图片！\n\n{source_desc}\n\n请点击「识别发票号」开始识别")
+            # 刷新发票列表
+            if hasattr(self.app, 'inv_tab') and hasattr(self.app.inv_tab, 'load_invoices'):
+                self.app.inv_tab.load_invoices()
+            
+            self.app.set_status(f"已合并 {len(page_images)} 页为一张图片，已导入待完善列表")
+            messagebox.showinfo("合并成功", f"已成功合并为一张图片并导入待完善列表！\n\n{source_desc}\n\n已保存到待完善列表，请在发票报销页面筛选「待完善」或「合并发票」查看并补充信息。")
             
         except Exception as e:
             messagebox.showerror("错误", f"合并失败: {e}")
