@@ -2713,40 +2713,38 @@ class FinanceApp(tk.Tk):
 class ScrollableTab(ttk.Frame):
     def __init__(self, parent, *args, **kwargs):
         super().__init__(parent, *args, **kwargs)
-        # 内容区最小宽度（子类可覆盖），小于此值出现水平滚动条
-        self.min_content_w = 750
+        # 内容区最小宽度设为0，内容宽度自适应窗口，不出现水平滚动条
+        self.min_content_w = 0
         # 根据主题设置Canvas背景色，消除白边
         _bg = '#000000' if is_dark_theme() else '#E6E7E8'
         self.canvas = tk.Canvas(self, highlightthickness=0, bg=_bg, borderwidth=0)
         self.scrollbar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
-        self.hscroll = ttk.Scrollbar(self, orient="horizontal", command=self.canvas.xview)
+        # 保留hscroll属性但不创建，避免子类引用时报错
+        self.hscroll = None
         self.content = ttk.Frame(self.canvas)
         self.content.bind("<Configure>",
                           lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
         self._canvas_window = self.canvas.create_window((0, 0), window=self.content, anchor="nw")
-        # Canvas大小变化时，让content宽度至少填满Canvas；内容更宽时保持所需宽度，出现水平滚动条
+        # Canvas大小变化时，让content宽度填满Canvas，不出现水平滚动条
         self.canvas.bind("<Configure>", self._on_canvas_configure)
-        self.canvas.configure(yscrollcommand=self.scrollbar.set, xscrollcommand=self.hscroll.set)
-        # pack顺序：先底部水平滚动条，再右侧垂直滚动条，最后canvas占剩余
-        self.hscroll.pack(side="bottom", fill="x")
+        self.canvas.configure(yscrollcommand=self.scrollbar.set)
+        # 只保留垂直滚动条，去掉水平滚动条
         self.scrollbar.pack(side="right", fill="y")
         self.canvas.pack(side="left", fill="both", expand=True)
-        # 鼠标滚轮：普通滚轮垂直滚动，Shift+滚轮水平滚动
+        # 鼠标滚轮：只支持垂直滚动，去掉Shift+滚轮水平滚动（避免误触）
         self.canvas.bind("<Enter>", lambda e: self.canvas.bind_all("<MouseWheel>", self._on_mousewheel))
         self.canvas.bind("<Leave>", lambda e: self.canvas.unbind_all("<MouseWheel>"))
 
     def _on_canvas_configure(self, event):
-        """Canvas大小变化时：content宽度不小于min_content_w（空间不足时出现水平滚动条），
-        空间充足时填满Canvas；高度至少填满可视区，避免底部露出Canvas背景"""
-        self.canvas.itemconfig(self._canvas_window, width=max(event.width, self.min_content_w))
+        """Canvas大小变化时：content宽度填满Canvas（不设最小宽度，不出现水平滚动条）；
+        高度至少填满可视区，避免底部露出Canvas背景"""
+        self.canvas.itemconfig(self._canvas_window, width=event.width)
         need_h = self.content.winfo_reqheight()
         self.canvas.itemconfig(self._canvas_window, height=max(event.height, need_h))
 
     def _on_mousewheel(self, event):
-        if event.state & 0x0001:  # Shift held → horizontal scroll
-            self.canvas.xview_scroll(int(-1 * (event.delta / 120)), "units")
-        else:
-            self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        # 只支持垂直滚动，去掉水平滚动，避免鼠标误触
+        self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
 
 
 # ============================================================
@@ -2757,6 +2755,10 @@ class EmployeeTab(ScrollableTab):
         super().__init__(parent)
         self.app = app
         self.selected_id = None
+        # 隐藏水平滚动条，避免鼠标误触导致窗口水平滚动
+        self.hscroll.pack_forget()
+        # 内容宽度自适应窗口，不设置最小宽度，避免出现水平滚动条
+        self.min_content_w = 0
 
         # 顶部表单
         form = ttk.LabelFrame(self.content, text="添加 / 修改人员", padding=10)
