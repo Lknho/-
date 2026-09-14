@@ -473,6 +473,7 @@ def get_pdf_page_count(pdf_path):
 def pdf_to_image(pdf_path, page_num=0, dpi=150):
     """将PDF指定页转为PIL Image，失败返回None"""
     # 方法1：使用PyMuPDF (fitz)
+    doc = None
     try:
         import fitz
         doc = fitz.open(pdf_path)
@@ -482,12 +483,17 @@ def pdf_to_image(pdf_path, page_num=0, dpi=150):
         mat = fitz.Matrix(dpi / 72, dpi / 72)
         pix = page.get_pixmap(matrix=mat, alpha=False)  # 禁用alpha通道，确保RGB
         img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
-        doc.close()
         # 验证图片是否有效
         if img and img.size[0] > 0 and img.size[1] > 0:
             return img
     except Exception as e:
         print(f"PyMuPDF转换失败: {e}")
+    finally:
+        if doc:
+            try:
+                doc.close()
+            except Exception:
+                pass
     
     # 方法2：使用pdf2image (需要poppler)
     try:
@@ -4169,7 +4175,9 @@ class InvoiceTab(ScrollableTab):
                 new_w = int(ow * scale)
                 new_h = int(oh * scale)
                 try:
-                    img = img.resize((new_w, new_h), Image.LANCZOS)
+                    new_img = img.resize((new_w, new_h), Image.LANCZOS)
+                    img.close()  # 关闭旧图片，避免内存泄露
+                    img = new_img
                 except Exception:
                     # 如果压缩失败，尝试用更高效的方式
                     img.thumbnail((new_w, new_h), Image.LANCZOS)
@@ -12853,7 +12861,9 @@ class BatchInvoiceTab(ScrollableTab):
                     w, h = img.size
                     if max(w, h) > max_side:
                         ratio = max_side / max(w, h)
-                        img = img.resize((int(w * ratio), int(h * ratio)), Image.LANCZOS)
+                        new_img = img.resize((int(w * ratio), int(h * ratio)), Image.LANCZOS)
+                        img.close()  # 关闭旧图片，避免内存泄露
+                        img = new_img
                     import tempfile
                     # 保存到持久临时目录供编辑器使用
                     editor_tmp_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'temp_editor')
@@ -14245,11 +14255,24 @@ if __name__ == '__main__':
             pass
         # 不重新抛出异常，避免程序闪退
     tk.Tk.report_callback_exception = _report_callback_exception
-    # 增强：防止Tkinter回调中的内存泄露（定期清理）
+    # 增强：防止Tkinter回调中的内存泄露（定期清理 + 内存监控）
     def _periodic_cleanup():
         try:
             import gc
             gc.collect()
+            # 内存使用监控：超过500MB时强制清理并提示
+            try:
+                import psutil
+                mem = psutil.Process().memory_info().rss / 1024 / 1024
+                if mem > 800:
+                    # 内存过高，强制清理
+                    gc.collect()
+                    try:
+                        LogManager.warning(f'内存使用过高: {mem:.1f}MB，已执行强制清理')
+                    except Exception:
+                        pass
+            except Exception:
+                pass  # psutil可能未安装，忽略
         except Exception:
             pass
         # 每60秒清理一次
