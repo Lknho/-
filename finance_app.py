@@ -4880,15 +4880,26 @@ class InvoiceTab(ScrollableTab):
 
     def merge_two_pages(self):
         """合并多页图片或PDF为一张长图，作为发票附件。
-        如果选择的是PDF，自动提取PDF的所有页合并（不管几页）；
-        如果选择的是图片，再让用户选择第二张图片合并。"""
-        # 选择文件
-        path1 = filedialog.askopenfilename(title="选择文件（PDF自动合并所有页，图片需再选第二张）",
-                                            filetypes=[("发票文件", "*.jpg *.jpeg *.png *.bmp *.gif *.webp *.pdf"),
-                                                       ("图片文件", "*.jpg *.jpeg *.png *.bmp *.gif *.webp"),
-                                                       ("PDF文件", "*.pdf"),
-                                                       ("所有文件", "*.*")])
-        if not path1:
+        - PDF文件：自动提取所有页合并（不管几页）
+        - 图片文件：支持一次性选择多张图片，按选择顺序合并"""
+        # 选择文件（支持多选图片，PDF单选）
+        paths = filedialog.askopenfilenames(title="选择文件（PDF自动合并所有页，图片可多选按顺序合并）",
+                                             filetypes=[("发票文件", "*.jpg *.jpeg *.png *.bmp *.gif *.webp *.pdf"),
+                                                        ("图片文件", "*.jpg *.jpeg *.png *.bmp *.gif *.webp"),
+                                                        ("PDF文件", "*.pdf"),
+                                                        ("所有文件", "*.*")])
+        if not paths:
+            return
+        
+        # 转换为列表
+        paths = list(paths)
+        
+        # 检查是否包含PDF
+        has_pdf = any(p.lower().endswith('.pdf') for p in paths)
+        
+        # 如果包含PDF且有多个文件，提示用户PDF只能单独处理
+        if has_pdf and len(paths) > 1:
+            messagebox.showwarning("提示", "PDF文件请单独选择，不能与图片一起合并。\n\n请重新选择，PDF文件单独选择，图片文件可多选。")
             return
         
         try:
@@ -4896,12 +4907,19 @@ class InvoiceTab(ScrollableTab):
             source_desc = ""
             
             # 判断是否为PDF
-            if path1.lower().endswith('.pdf'):
+            if has_pdf:
                 # PDF文件：自动提取所有页
-                page_count = get_pdf_page_count(path1)
-                if page_count == 0:
-                    messagebox.showerror("错误", "无法读取PDF页数")
+                pdf_path = paths[0]
+                try:
+                    page_count = get_pdf_page_count(pdf_path)
+                except Exception as e:
+                    messagebox.showerror("错误", f"读取PDF页数失败: {e}\n\n请检查PDF文件是否损坏，或尝试用其他软件打开。")
                     return
+                
+                if page_count == 0:
+                    messagebox.showerror("错误", "无法读取PDF页数，文件可能已损坏或格式不支持。")
+                    return
+                
                 if page_count == 1:
                     # 只有1页，提示用户
                     result = messagebox.askyesno("提示", f"该PDF只有1页，是否仍要处理？\n\n点击「是」直接导入该页，点击「否」取消")
@@ -4910,9 +4928,10 @@ class InvoiceTab(ScrollableTab):
                 
                 # 提取所有页
                 for i in range(page_count):
-                    img = pdf_to_image(path1, page_num=i, dpi=150)
-                    if img is None:
-                        messagebox.showerror("错误", f"无法提取PDF第{i+1}页")
+                    try:
+                        img = pdf_to_image(pdf_path, page_num=i, dpi=150)
+                    except Exception as e:
+                        messagebox.showerror("错误", f"提取PDF第{i+1}页时出错: {e}")
                         # 释放已加载的图片
                         for pimg in page_images:
                             try:
@@ -4920,35 +4939,57 @@ class InvoiceTab(ScrollableTab):
                             except Exception:
                                 pass
                         return
+                    
+                    if img is None:
+                        messagebox.showerror("错误", f"无法提取PDF第{i+1}页\n\n可能原因：\n1. PDF文件已损坏\n2. PDF有密码保护\n3. PDF格式不支持\n\n建议：用PDF阅读器打开另存为新PDF后再试。")
+                        # 释放已加载的图片
+                        for pimg in page_images:
+                            try:
+                                pimg.close()
+                            except Exception:
+                                pass
+                        return
+                    
                     if img.mode != 'RGB':
                         img = img.convert('RGB')
                     page_images.append(img)
                 
-                source_desc = f"PDF文件: {os.path.basename(path1)}\n共 {page_count} 页全部合并"
+                source_desc = f"PDF文件: {os.path.basename(pdf_path)}\n共 {page_count} 页全部合并"
             else:
-                # 图片文件：需要再选择第二张图片
-                path2 = filedialog.askopenfilename(title="选择第二张图片",
-                                                    filetypes=[("图片文件", "*.jpg *.jpeg *.png *.bmp *.gif *.webp"),
-                                                               ("所有文件", "*.*")])
-                if not path2:
+                # 图片文件：按选择顺序合并所有图片
+                if len(paths) < 1:
+                    messagebox.showwarning("提示", "请至少选择一张图片")
                     return
                 
-                # 加载第一张图片
-                img1 = self._load_file_as_image(path1)
-                if img1 is None:
-                    messagebox.showerror("错误", f"无法加载第一张图片: {os.path.basename(path1)}")
-                    return
-                page_images.append(img1)
+                for idx, img_path in enumerate(paths):
+                    try:
+                        img = self._load_file_as_image(img_path)
+                    except Exception as e:
+                        messagebox.showerror("错误", f"加载第{idx+1}张图片时出错: {e}")
+                        # 释放已加载的图片
+                        for pimg in page_images:
+                            try:
+                                pimg.close()
+                            except Exception:
+                                pass
+                        return
+                    
+                    if img is None:
+                        messagebox.showerror("错误", f"无法加载第{idx+1}张图片: {os.path.basename(img_path)}")
+                        # 释放已加载的图片
+                        for pimg in page_images:
+                            try:
+                                pimg.close()
+                            except Exception:
+                                pass
+                        return
+                    
+                    page_images.append(img)
                 
-                # 加载第二张图片
-                img2 = self._load_file_as_image(path2)
-                if img2 is None:
-                    messagebox.showerror("错误", f"无法加载第二张图片: {os.path.basename(path2)}")
-                    img1.close()
-                    return
-                page_images.append(img2)
-                
-                source_desc = f"第一张: {os.path.basename(path1)}\n第二张: {os.path.basename(path2)}"
+                if len(paths) == 1:
+                    source_desc = f"单张图片: {os.path.basename(paths[0])}"
+                else:
+                    source_desc = f"共 {len(paths)} 张图片按顺序合并:\n" + "\n".join([f"{i+1}. {os.path.basename(p)}" for i, p in enumerate(paths)])
             
             if len(page_images) < 1:
                 messagebox.showerror("错误", "没有可合并的页面")
