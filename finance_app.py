@@ -14352,7 +14352,7 @@ if __name__ == '__main__':
 
     splash = tk.Tk()
     splash.withdraw()
-    splash.overrideredirect(True)
+    # 不使用overrideredirect，使用普通窗口，任务栏显示图标
     splash_width = 460
     splash_height = 280
     screen_w = splash.winfo_screenwidth()
@@ -14361,6 +14361,8 @@ if __name__ == '__main__':
     y = (screen_h - splash_height) // 2
     splash.geometry(f"{splash_width}x{splash_height}+{x}+{y}")
     splash.configure(bg=_sp_bg)
+    splash.title("财务管理系统 - 启动中")
+    splash.resizable(False, False)
     splash.attributes('-topmost', True)
     splash.attributes('-alpha', 0.0)
 
@@ -14452,11 +14454,12 @@ if __name__ == '__main__':
         try:
             _update_status("正在加载界面组件...")
             app = FinanceApp()
-            app.withdraw()
+            # 不立即withdraw，先创建窗口，避免事件循环问题
             try:
                 app.attributes('-alpha', 0.0)
             except Exception:
                 pass
+            app.withdraw()
             _init_state['app'] = app
         except Exception as e:
             _init_state['error'] = e
@@ -14518,18 +14521,6 @@ if __name__ == '__main__':
                 pass
             return
 
-        # 销毁启动界面
-        try:
-            splash.destroy()
-        except Exception:
-            pass
-
-        # 恢复默认root窗口
-        try:
-            tk._default_root = app
-        except Exception:
-            pass
-
         # 显示主窗口（直接显示，去掉淡入，更快获得焦点，避免开始菜单遮挡）
         try:
             app.attributes('-alpha', 1.0)
@@ -14558,13 +14549,28 @@ if __name__ == '__main__':
             app.after(300, lambda: (app.lift(), app.focus_force()))
         except Exception:
             pass
-        try:
-            app.mainloop()
-        finally:
+
+        # 延迟销毁启动界面，避免事件循环冲突导致卡住
+        def _destroy_splash_and_start():
             try:
-                LogManager.close()
+                splash.destroy()
             except Exception:
                 pass
+            # 恢复默认root窗口
+            try:
+                tk._default_root = app
+            except Exception:
+                pass
+            try:
+                app.mainloop()
+            finally:
+                try:
+                    LogManager.close()
+                except Exception:
+                    pass
+
+        # 延迟100ms销毁启动界面并启动主窗口事件循环，避免冲突
+        app.after(100, _destroy_splash_and_start)
 
     # 立即启动初始化和进度条动画
     splash.after(10, _do_init)
