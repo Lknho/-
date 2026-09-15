@@ -2755,8 +2755,6 @@ class EmployeeTab(ScrollableTab):
         super().__init__(parent)
         self.app = app
         self.selected_id = None
-        # 隐藏水平滚动条，避免鼠标误触导致窗口水平滚动
-        self.hscroll.pack_forget()
         # 内容宽度自适应窗口，不设置最小宽度，避免出现水平滚动条
         self.min_content_w = 0
 
@@ -3582,7 +3580,6 @@ class InvoiceTab(ScrollableTab):
         # 重新排列pack顺序：先放右侧固定栏，最后放左侧expand的canvas，避免sash被挤出窗口
         self.canvas.pack_forget()
         self.scrollbar.pack_forget()
-        self.hscroll.pack_forget()
 
         # 右侧发票预览列（直接pack在self上，不移动canvas，避免渲染问题）
         self.preview_panel = ttk.LabelFrame(self, text="发票预览（双击放大 / 拖动左边缘调整宽度）", padding=4,
@@ -3699,7 +3696,6 @@ class InvoiceTab(ScrollableTab):
 
         # 最后pack：滚动条最右，预览列在滚动条左，sash在预览列左，canvas占剩余
         self.scrollbar.pack(side='right', fill='y')
-        self.hscroll.pack(side='bottom', fill='x')
         self.canvas.pack(side='left', fill='both', expand=True)
 
         # 窗口大小变化时自动收窄预览列，保证左侧至少750px
