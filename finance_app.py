@@ -2174,6 +2174,9 @@ class FinanceApp(tk.Tk):
 
         self.notebook = ttk.Notebook(self)
         self.notebook.pack(fill='both', expand=True, padx=12, pady=(12, 6))
+        # 阻止Notebook默认的鼠标滚轮切换标签页行为，避免鼠标放在标签页白边处滚动时误切换
+        self.notebook.bind('<MouseWheel>', lambda e: 'break')
+        self.notebook.bind('<Shift-MouseWheel>', lambda e: 'break')
 
         self.emp_tab = EmployeeTab(self.notebook, self)
         self.inv_tab = InvoiceTab(self.notebook, self)
