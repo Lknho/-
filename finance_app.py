@@ -14398,6 +14398,17 @@ if __name__ == '__main__':
     splash.update_idletasks()
     splash.update()
     splash.deiconify()
+    # 强制提到最前面，避免开始菜单遮挡
+    try:
+        splash.attributes('-topmost', True)
+        splash.lift()
+        splash.focus_force()
+        splash.update_idletasks()
+        splash.update()
+        # 短暂显示为顶层后取消，避免影响后续窗口操作
+        splash.after(100, lambda: splash.attributes('-topmost', False))
+    except Exception:
+        pass
     splash.update_idletasks()
     splash.update()
 
@@ -14519,26 +14530,34 @@ if __name__ == '__main__':
         except Exception:
             pass
 
-        # 显示主窗口（淡入）
+        # 显示主窗口（直接显示，去掉淡入，更快获得焦点，避免开始菜单遮挡）
         try:
-            app.attributes('-alpha', 0.0)
+            app.attributes('-alpha', 1.0)
         except Exception:
             pass
         app.deiconify()
         app.title("财务管理系统")
         app.geometry("1280x820")
         app.minsize(1150, 760)
+        # 强制提到最前面，避免开始菜单遮挡
+        try:
+            app.attributes('-topmost', True)
+        except Exception:
+            pass
         app.lift()
         app.focus_force()
         app.update_idletasks()
         app.update()
-        for _alpha in [i / 10.0 for i in range(1, 11)]:
-            try:
-                app.attributes('-alpha', _alpha)
-                app.update_idletasks()
-                app.update()
-            except Exception:
-                break
+        # 短暂显示为顶层后取消，避免影响后续窗口操作
+        try:
+            app.after(200, lambda: app.attributes('-topmost', False))
+        except Exception:
+            pass
+        # 再次强制获取焦点，确保开始菜单收回
+        try:
+            app.after(300, lambda: (app.lift(), app.focus_force()))
+        except Exception:
+            pass
         try:
             app.mainloop()
         finally:
