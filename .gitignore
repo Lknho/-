@@ -32,3 +32,9 @@ Thumbs.db
 *.tmp
 *.temp
 _extracted/
+
+# 发票 OCR 私有样本与评测结果（仅提交规范、示例和数据源清单）
+datasets/invoice_ocr/samples/
+datasets/invoice_ocr/results/
+datasets/invoice_ocr/*.jsonl
+!datasets/invoice_ocr/dataset.example.jsonl

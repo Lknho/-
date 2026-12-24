@@ -1,0 +1,1 @@
+{"image":"samples/example.jpg","type":"digital_general","source":"user_authorized","split":"test","fields":{"invoice_number":"26411000000000000001","date":"2026-12-24","amount":"100.00"},"expected_count":1,"boxes":[[0,0,1000,600]]}

@@ -1,0 +1,22 @@
+{
+  "version": "2026-12-24",
+  "notes": "商用训练数据必须取得授权或由用户提供并确认使用权。公开研究数据集不可直接代替商用授权数据。",
+  "types": [
+    {"id": "vat_general", "name": "增值税普通发票", "minimum_eval_samples": 40, "training_target": 300},
+    {"id": "vat_special", "name": "增值税专用发票", "minimum_eval_samples": 40, "training_target": 300},
+    {"id": "digital_general", "name": "数电普通发票", "minimum_eval_samples": 40, "training_target": 300},
+    {"id": "digital_special", "name": "数电专用发票", "minimum_eval_samples": 40, "training_target": 300},
+    {"id": "ride_hailing", "name": "网约车/旅客运输发票", "minimum_eval_samples": 50, "training_target": 400},
+    {"id": "train", "name": "铁路电子客票及旧版报销凭证", "minimum_eval_samples": 50, "training_target": 400},
+    {"id": "taxi", "name": "出租车发票", "minimum_eval_samples": 50, "training_target": 400},
+    {"id": "parking", "name": "停车发票", "minimum_eval_samples": 50, "training_target": 400},
+    {"id": "toll", "name": "通行费发票", "minimum_eval_samples": 30, "training_target": 200},
+    {"id": "quota", "name": "定额发票", "minimum_eval_samples": 30, "training_target": 200},
+    {"id": "air", "name": "航空运输电子客票行程单", "minimum_eval_samples": 30, "training_target": 200},
+    {"id": "vehicle", "name": "机动车销售统一发票", "minimum_eval_samples": 20, "training_target": 100},
+    {"id": "used_vehicle", "name": "二手车销售统一发票", "minimum_eval_samples": 20, "training_target": 100}
+  ],
+  "fields": ["invoice_number", "date", "amount"],
+  "capture_conditions": ["电子票原文件渲染", "手机拍照", "扫描件", "截图", "打印件", "多票拼图", "倾斜", "低光照", "热敏褪色"],
+  "split_policy": "训练集、验证集、测试集按原始票据来源分组划分，同一张票据的不同裁剪/增强版本不得跨集合。"
+}

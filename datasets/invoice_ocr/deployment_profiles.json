@@ -1,0 +1,42 @@
+{
+  "default": {
+    "engine": "rapidocr_onnxruntime",
+    "runtime": "ONNX Runtime CPU",
+    "reason": "保持现有单文件桌面软件兼容性，避免强制用户安装 CUDA"
+  },
+  "profiles": [
+    {
+      "id": "low_power_cpu",
+      "minimum_ram_gb": 4,
+      "engine": "ppocrv5_mobile",
+      "runtime": "ONNX Runtime CPU",
+      "parallel_ocr_workers": 1,
+      "notes": "低配默认方案；控制图片长边和批处理队列，避免内存峰值"
+    },
+    {
+      "id": "standard_cpu",
+      "minimum_ram_gb": 8,
+      "engine": "ppocrv5_server",
+      "runtime": "ONNX Runtime CPU",
+      "parallel_ocr_workers": 1,
+      "notes": "CPU 精度优先方案，需通过目标机器延迟测试后启用"
+    },
+    {
+      "id": "nvidia_gpu",
+      "minimum_ram_gb": 16,
+      "minimum_vram_gb": 6,
+      "engine": "ppocrv5_server",
+      "runtime": "ONNX Runtime GPU (CUDA 12.x / cuDNN 9.x)",
+      "parallel_ocr_workers": 1,
+      "notes": "4060 等显卡走此配置；打包时 GPU 运行时作为可选组件，安装失败自动回退 CPU"
+    }
+  ],
+  "selection_rule": "首次启动做一次能力探测和基准图片测速；优先使用已验证兼容的 GPU 配置，异常时回退 CPU mobile。不得按电脑型号硬编码。",
+  "model_delivery": "模型文件随安装包内置并校验 SHA-256，运行时不要求联网下载。",
+  "acceptance_gate": {
+    "crop": "评测集不得漏检或误分割，张数准确率100%",
+    "field_accuracy": "升级模型总体不得低于旧版；任一发票类型的下降不得超过1个百分点",
+    "amount": "价税合计准确率不得下降，金额错误必须进入人工复核",
+    "performance": "在4GB/8GB/16GB内存和CPU/GPU目标环境分别记录P50、P95延迟与峰值内存"
+  }
+}

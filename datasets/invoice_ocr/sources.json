@@ -1,0 +1,18 @@
+{
+  "checked_at": "2026-12-24",
+  "official_layout_references": [
+    {"name": "数电发票官方样式与规则", "url": "https://fgk.chinatax.gov.cn/zcfgk/c100012/c5236067/content.html", "use": "版式与字段参考，不视为训练图片授权"},
+    {"name": "铁路电子客票官方公告", "url": "https://www.gov.cn/zhengce/zhengceku/202410/content_6981415.htm", "use": "铁路电子客票字段参考"},
+    {"name": "2026年铁路电子客票白底新样式", "url": "https://www.12306.cn/mormhweb/zxdt/202611/t20261125_46680.html", "use": "新增白底样式参考"},
+    {"name": "增值税电子专用发票官方公告", "url": "https://www.gov.cn/zhengce/zhengceku/2020-12/21/content_5571923.htm", "use": "电子专票票样参考"},
+    {"name": "增值税电子普通发票官方公告", "url": "https://www.gov.cn/zhengce/zhengceku/2020-01/14/content_5468815.htm", "use": "电子普票票样参考"},
+    {"name": "江苏省发票票种及票样", "url": "https://jiangsu.chinatax.gov.cn/art/2021/8/4/art_8349_356924.html", "use": "地方票种、规格参考"},
+    {"name": "天津市普通发票和监制章式样", "url": "https://tianjin.chinatax.gov.cn/11200000000/0300/030004/03000415/p20180815154136337.shtml", "use": "出租车及地方票样参考"}
+  ],
+  "public_datasets": [
+    {"name": "SCID", "samples": 40716, "types": ["出租车", "火车票", "客运", "通行费", "定额票", "航空行程单"], "license": "CC BY-NC-SA 4.0", "commercial_training": false, "url": "https://davar-lab.github.io/dataset/scid.html", "note": "真实扫描票据，有OCR和字段标注；仅限非商业研究"},
+    {"name": "SROIE", "samples": 1000, "types": ["英文购物小票"], "license": "MIT", "commercial_training": true, "url": "https://github.com/zzzDavid/ICDAR-2019-SROIE", "note": "不覆盖中国发票，不适合作为主评测集"},
+    {"name": "XFUND-Chinese", "samples": 149, "types": ["中文表单文档"], "license": "Apache-2.0", "commercial_training": true, "url": "https://www.modelscope.cn/datasets/yangkong/XFUND-Chinese", "note": "规模较小且不是专门发票数据，只适合辅助版面分析评测"}
+  ],
+  "commercial_data_rule": "商业产品训练优先使用用户授权票据、企业自有脱敏票据或明确商用授权数据。下载前核对具体数据页面和合同，不能仅凭平台聚合页的许可标记判断。"
+}
