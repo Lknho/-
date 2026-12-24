@@ -38,3 +38,17 @@ datasets/invoice_ocr/samples/
 datasets/invoice_ocr/results/
 datasets/invoice_ocr/*.jsonl
 !datasets/invoice_ocr/dataset.example.jsonl
+
+# SCID 原始/衍生数据、训练缓存和模型权重仅保存在本地，禁止提交或发布
+datasets/invoice_ocr/scid/
+datasets/invoice_ocr/local/
+datasets/invoice_ocr/checkpoints/
+datasets/invoice_ocr/output/
+datasets/invoice_ocr/inference/
+*.pdparams
+*.pdopt
+*.pdmodel
+*.onnx
+*.pt
+*.pth
+*.safetensors
