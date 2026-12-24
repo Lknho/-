@@ -25,6 +25,7 @@
 - 基于 RapidOCR + ONNX Runtime 的中文 OCR 引擎，离线运行
 - 自动识别发票代码、发票号码、开票日期、金额、税额、价税合计等关键字段
 - OpenCV 图像预处理：去噪、倾斜矫正、二值化、透视变换
+- 一页多张模式先通过 OCR 核对发票号码数量，避免把单张电子发票误拆成多块
 - Shapely + pyclipper 版面分析，自动定位表格与字段区域
 - 识别结果人工校正界面，低置信度字段高亮提示
 
@@ -57,7 +58,7 @@
 | 语言 | Python | 3.13 | 主开发语言 |
 | GUI | Tkinter / ttk | 8.6 | 桌面界面 |
 | 数据库 | SQLite | 3 | 本地数据持久化 |
-| OCR | RapidOCR (ONNX Runtime) | 1.2.3 | 中文票据文字检测与识别 |
+| OCR | RapidOCR + PP-OCRv5 mobile | 3.10.1 | 中文票据文字检测与识别，CPU 离线运行 |
 | 推理引擎 | ONNX Runtime | — | CPU 端模型推理 |
 | 图像处理 | OpenCV | — | 图像预处理、矫正、二值化 |
 | 图像处理 | Pillow | — | 图像格式转换 |
@@ -151,18 +152,15 @@ pip install pytest pyinstaller
 
 ### OCR 模型配置
 
-模型配置文件位于 `models/config.yaml`，可调整以下参数：
+运行时优先使用 `ocr_engine.py` 中的 PP-OCRv5 mobile 模型，CPU 即可推理；新模型加载失败时自动回退到旧版 `rapidocr_onnxruntime`。模型由 RapidOCR 包管理，无需手工指定路径。
 
-```yaml
-det:
-  model_path: models/ch_PP-OCRv3_det_infer.onnx
-  threshold: 0.3
-rec:
-  model_path: models/ch_PP-OCRv3_rec_infer.onnx
-  threshold: 0.5
-cls:
-  model_path: models/ch_ppocr_mobile_v2.0_cls_infer.onnx
+真实发票回归评测工具位于 `tools/invoice_ocr/benchmark_private.py`。它只读取用户指定的本地目录，渲染结果和报告写入被 Git 忽略的 `datasets/invoice_ocr/local/`：
+
+```bash
+python tools/invoice_ocr/benchmark_private.py --source "C:/path/to/invoices" --engine ppocrv5_mobile --mode auto --sample 100
 ```
+
+仓库不包含真实票据、SCID 数据或训练权重。PDF 文字层仅用于本地评测核对，不作为产品运行时识别结果。
 
 ---
 
@@ -171,6 +169,9 @@ cls:
 ```bash
 # 运行全部测试
 pytest tests/ -v
+
+# 运行 OCR 评测与分割回归测试
+python -m unittest discover -s tools/invoice_ocr -p "test_*.py" -v
 
 # 运行文档完整性验证
 python test_技术方案.py

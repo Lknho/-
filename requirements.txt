@@ -1,0 +1,9 @@
+rapidocr==3.10.1
+onnxruntime>=1.22,<2
+opencv-python-headless>=4.10
+numpy>=2.0
+Pillow>=11.0
+openpyxl>=3.1
+PyMuPDF>=1.24
+psutil>=5.9
+# 可选回退：旧版 rapidocr_onnxruntime==1.2.3（仅支持 Python < 3.12）

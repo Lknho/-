@@ -858,6 +858,34 @@ def split_invoice_image(pil_img, return_boxes=False):
         _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
         binary = cv2.morphologyEx(binary, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
 
+        # 整页电子发票优先走单票路径。投影法会把票面表格误认为多张发票，
+        # 因此当轮廓已覆盖页面80%以上时，不再进行多票分割。
+        full_contour = _detect_invoice_contour(cv_img, binary, w, h)
+        if full_contour:
+            fx1, fy1, fx2, fy2 = full_contour
+            if (fx2 - fx1) * (fy2 - fy1) >= w * h * 0.80:
+                # 外轮廓可能同时包住两张并排发票，需排除明显的内部空白分隔带。
+                inner = binary[fy1:fy2, fx1:fx2]
+                col_has = np.sum(inner, axis=0) / 255 > inner.shape[0] * 0.002
+                row_has = np.sum(inner, axis=1) / 255 > inner.shape[1] * 0.002
+
+                def max_empty_run(mask):
+                    longest = current = 0
+                    for present in mask:
+                        current = 0 if present else current + 1
+                        longest = max(longest, current)
+                    return longest
+
+                has_internal_gap = (max_empty_run(col_has) > inner.shape[1] * 0.02 or
+                                    max_empty_run(row_has) > inner.shape[0] * 0.02)
+                if not has_internal_gap:
+                    cropped = pil_img.crop(full_contour)
+                    if rotated and return_boxes:
+                        orig_w = h
+                        box = (orig_w - fy2, fx1, orig_w - fy1, fx2)
+                        return [cropped], [box]
+                    return ([cropped], [full_contour]) if return_boxes else [cropped]
+
         # 裁剪边距
         row_proj = np.sum(binary, axis=1) / 255
         col_proj = np.sum(binary, axis=0) / 255
@@ -1620,34 +1648,43 @@ def get_ocr_engine():
     global _ocr_engine
     if _ocr_engine is None:
         try:
-            from rapidocr_onnxruntime import RapidOCR
-            import rapidocr_onnxruntime.rapid_ocr_api as rapid_api
-            import rapidocr_onnxruntime.utils as rapid_utils
+            # 优先使用 PP-OCRv5 mobile：CPU 可运行，适配低配置机器。
+            from ocr_engine import RapidOcrAdapter
+            _ocr_engine = RapidOcrAdapter()
+            _log_ocr_error("PP-OCRv5 OCR引擎加载成功")
+        except Exception as new_engine_error:
+            try:
+                # 新模型不可用时回退到项目原引擎，避免老机器无法启动。
+                from rapidocr_onnxruntime import RapidOCR
+                import rapidocr_onnxruntime.rapid_ocr_api as rapid_api
+                import rapidocr_onnxruntime.utils as rapid_utils
 
-            # 打包环境下手动修正 root_dir，指向 _MEIPASS/rapidocr_onnxruntime
-            if getattr(sys, 'frozen', False):
-                meipass = getattr(sys, '_MEIPASS', os.path.dirname(sys.executable))
-                pkg_dir = os.path.join(meipass, 'rapidocr_onnxruntime')
-                if os.path.isdir(pkg_dir):
-                    from pathlib import Path
-                    rapid_api.root_dir = Path(pkg_dir)
-                    rapid_utils.root_dir = Path(pkg_dir)
-                    _log_ocr_error(f"OCR root_dir patched to: {pkg_dir}")
-                    config_path = os.path.join(pkg_dir, 'config.yaml')
-                    models_path = os.path.join(pkg_dir, 'models')
-                    _log_ocr_error(f"config.yaml exists: {os.path.exists(config_path)}")
-                    _log_ocr_error(f"models dir exists: {os.path.isdir(models_path)}")
-                    if os.path.isdir(models_path):
-                        _log_ocr_error(f"models: {os.listdir(models_path)}")
+                # 打包环境下手动修正 root_dir，指向 _MEIPASS/rapidocr_onnxruntime
+                if getattr(sys, 'frozen', False):
+                    meipass = getattr(sys, '_MEIPASS', os.path.dirname(sys.executable))
+                    pkg_dir = os.path.join(meipass, 'rapidocr_onnxruntime')
+                    if os.path.isdir(pkg_dir):
+                        from pathlib import Path
+                        rapid_api.root_dir = Path(pkg_dir)
+                        rapid_utils.root_dir = Path(pkg_dir)
+                        _log_ocr_error(f"OCR root_dir patched to: {pkg_dir}")
+                        config_path = os.path.join(pkg_dir, 'config.yaml')
+                        models_path = os.path.join(pkg_dir, 'models')
+                        _log_ocr_error(f"config.yaml exists: {os.path.exists(config_path)}")
+                        _log_ocr_error(f"models dir exists: {os.path.isdir(models_path)}")
+                        if os.path.isdir(models_path):
+                            _log_ocr_error(f"models: {os.listdir(models_path)}")
 
-            _ocr_engine = RapidOCR()
-            _log_ocr_error("OCR引擎加载成功")
-        except Exception as e:
-            print(f"OCR引擎加载失败: {e}")
-            _log_ocr_error(f"OCR引擎加载失败: {e}")
-            import traceback
-            _log_ocr_error(traceback.format_exc())
-            _ocr_engine = False  # 标记为加载失败，避免重复尝试
+                _ocr_engine = RapidOCR()
+                _log_ocr_error(f"旧版OCR引擎回退成功: {new_engine_error}")
+            except Exception as e:
+                print(f"OCR引擎加载失败: {e}")
+                _log_ocr_error(f"OCR引擎加载失败: {e}")
+                import traceback
+                _log_ocr_error(traceback.format_exc())
+                _ocr_engine = False  # 标记为加载失败，避免重复尝试
+        else:
+            print("PP-OCRv5 OCR引擎加载成功")
     return _ocr_engine if _ocr_engine is not False else None
 
 
@@ -13177,6 +13214,8 @@ class BatchInvoiceTab(ScrollableTab):
         annotate_paths = []
         pending_annotations = []
         use_split = (self.mode_var.get() == 'multi')
+        if use_split:
+            from invoice_crop import split_with_ocr_guard
 
         if ext == '.pdf':
             try:
@@ -13191,7 +13230,9 @@ class BatchInvoiceTab(ScrollableTab):
                         pix = page.get_pixmap(matrix=mat)
                         img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
                         if use_split:
-                            sub_images, boxes = split_invoice_image(img, return_boxes=True)
+                            sub_images, boxes = split_with_ocr_guard(
+                                img, lambda im: _ocr_image_return_boxes(im)[0],
+                                split_invoice_image, _detect_invoice_contour)
                             page_split = len(sub_images)
                             split_count += page_split
                             page_details.append(f"第{page_num+1}页→{page_split}张（待确认）")
@@ -13253,7 +13294,9 @@ class BatchInvoiceTab(ScrollableTab):
                 if pil_img.mode != 'RGB':
                     pil_img = pil_img.convert('RGB')
                 if use_split:
-                    sub_images, boxes = split_invoice_image(pil_img, return_boxes=True)
+                    sub_images, boxes = split_with_ocr_guard(
+                        pil_img, lambda im: _ocr_image_return_boxes(im)[0],
+                        split_invoice_image, _detect_invoice_contour)
                     split_count = len(sub_images)
                     page_details.append(f"第1页→{split_count}张（待确认）")
                     orig_name = f"pending_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.jpg"
